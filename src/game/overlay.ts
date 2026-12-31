@@ -1,256 +1,249 @@
-// What is drawn over the view on the kit's HUD canvas: a compass strip, a
-// marker for each place the player has to go, the ring that fills while a
-// brazier is being lit, and the dark and red edges of the screen.
+// What is drawn over the view on the kit's HUD canvas: a compass, a marker for
+// each place to reach, the ring that shows what the line will catch, the
+// brackets on what a batarang will hit, the dial of a machine being worked,
+// and the edges of the screen when he is hurt or in the gas.
 //
-// The compass and the markers are laid out three ways: for a wide view, for an
-// upright phone and for a phone on its side. On a phone they keep to the room
-// the kit's own heads-up display leaves (see hudroom.ts).
+// Everything is placed from the kit's own layout (hudroom.ts), so it keeps to
+// the free part of a wide view, an upright phone and a phone on its side.
 import * as THREE from 'three';
 import type { HudLayout } from '../platform/kit/types';
-import { hudRoom } from './hudroom';
+import { hudRoom, keepClear, type Box } from './hudroom';
+import { batPath } from './textures';
 
-export interface Marker { x: number; y: number; z: number; color: string; urgent?: boolean }
+export interface Marker { at: THREE.Vector3; kind: 'generator' | 'breaker' | 'signal' }
 
 export interface OverlayState {
   camera: THREE.PerspectiveCamera;
+  from: THREE.Vector3;
   markers: Marker[];
-  playerX: number;
-  playerZ: number;
+  /** The ledge the line would catch, or null. */
+  ledge: THREE.Vector3 | null;
+  /** What a batarang would hit, or null. */
+  mark: THREE.Vector3 | null;
+  /** Goons who have half seen him: where, and how sure they are. */
+  eyes: Array<{ at: THREE.Vector3; sure: number; hunting: boolean }>;
+  /** A machine within reach: how far along it is and what to press. */
+  dial: { at: THREE.Vector3; charge: number; words: string } | null;
   health: number;
-  /** 1 right after a hit, falling to 0. */
   hurt: number;
-  /** Where the lighting ring goes and how full it is, or null. */
-  channel: { x: number; y: number; z: number; progress: number } | null;
-  reducedMotion: boolean;
+  gas: number;
   time: number;
+  calm: boolean;
 }
 
+const FONT = '600 13px system-ui, -apple-system, Segoe UI, sans-serif';
+const GOLD = '#ffd15c';
+const INK = 'rgba(238, 242, 250, 0.95)';
 const view = new THREE.Vector3();
 const forward = new THREE.Vector3();
-const FONT = '600 12px system-ui, -apple-system, Segoe UI, sans-serif';
-const placed: number[] = [];
 
-export function clearOverlay(canvas: HTMLCanvasElement): void {
-  const ctx = canvas.getContext('2d');
-  if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+interface Spot { x: number; y: number; ahead: boolean; dx: number; dy: number }
+
+function project(at: THREE.Vector3, camera: THREE.PerspectiveCamera, w: number, h: number): Spot {
+  view.copy(at).applyMatrix4(camera.matrixWorldInverse);
+  const ahead = view.z < -0.1;
+  const depth = Math.max(0.1, Math.abs(view.z));
+  const tan = Math.tan((camera.fov * Math.PI) / 360);
+  const dx = view.x / (depth * tan * camera.aspect);
+  const dy = -view.y / (depth * tan);
+  return { x: w / 2 + (dx * w) / 2, y: h / 2 + (dy * h) / 2, ahead, dx: view.x, dy: ahead ? -view.y : Math.abs(view.y) + 1 };
 }
 
-export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, state: OverlayState): void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+export function clearOverlay(canvas: HTMLCanvasElement): void {
+  const pen = canvas.getContext('2d');
+  if (pen) pen.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function label(pen: CanvasRenderingContext2D, words: string, x: number, y: number, box: Box, color = INK): void {
+  pen.font = FONT;
+  pen.textAlign = 'center';
+  pen.textBaseline = 'middle';
+  const half = pen.measureText(words).width / 2 + 7;
+  const cx = Math.max(box.l + half, Math.min(box.r - half, x));
+  const cy = Math.max(box.t + 11, Math.min(box.b - 11, y));
+  pen.fillStyle = 'rgba(6, 10, 18, 0.72)';
+  pen.fillRect(cx - half, cy - 11, half * 2, 22);
+  pen.fillStyle = color;
+  pen.fillText(words, cx, cy + 0.5);
+}
+
+export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: OverlayState): void {
+  const pen = canvas.getContext('2d');
+  if (!pen) return;
   const w = canvas.width;
   const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+  pen.clearRect(0, 0, w, h);
 
-  // Dark corners always; red edges when the casing is failing or was just hit.
-  const corner = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);
-  corner.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  corner.addColorStop(1, 'rgba(0, 0, 0, 0.5)');
-  ctx.fillStyle = corner;
-  ctx.fillRect(0, 0, w, h);
-  const low = Math.max(0, 0.55 - state.health) / 0.55;
-  const throb = state.reducedMotion ? 0.8 : 0.7 + 0.3 * Math.sin(state.time * 5);
-  const red = Math.min(0.75, low * 0.4 * throb + (state.reducedMotion ? 0 : state.hurt * 0.5));
-  if (red > 0.01) {
-    const edge = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.hypot(w, h) * 0.55);
-    edge.addColorStop(0, 'rgba(190, 30, 20, 0)');
-    edge.addColorStop(1, `rgba(190, 30, 20, ${red.toFixed(3)})`);
-    ctx.fillStyle = edge;
-    ctx.fillRect(0, 0, w, h);
-  }
+  const rim = (inner: number, color: string, amount: number) => {
+    if (amount <= 0.01) return;
+    const edge = pen.createRadialGradient(w / 2, h / 2, Math.min(w, h) * inner, w / 2, h / 2, Math.hypot(w, h) * 0.55);
+    edge.addColorStop(0, `rgba(${color}, 0)`);
+    edge.addColorStop(1, `rgba(${color}, ${Math.min(0.85, amount).toFixed(3)})`);
+    pen.fillStyle = edge;
+    pen.fillRect(0, 0, w, h);
+  };
+  rim(0.4, '0, 0, 0', 0.42);
+  rim(0.22, '70, 190, 50', s.gas * 0.7);
+  const throb = s.calm ? 0.8 : 0.7 + 0.3 * Math.sin(s.time * 5);
+  rim(0.3, '200, 24, 24', (Math.max(0, 0.4 - s.health) / 0.4) * 0.45 * throb + (s.calm ? s.hurt * 0.2 : s.hurt * 0.5));
 
-  const camera = state.camera;
-  camera.getWorldDirection(forward);
-  const heading = Math.atan2(forward.x, -forward.z);
-
-  // Compass strip. Top centre on a wide view. On an upright phone it goes under the objective and the
-  // pause button; on a phone on its side, into the gap between them, or under the objective if that is too small.
   const room = hudRoom(layout);
-  const phone = room.shape !== 'wide';
-  let stripWidth = Math.min(360, w * 0.5);
-  let cx = w / 2;
-  let top = 18;
-  // The part of the view the markers may use.
-  let fieldLeft = 0;
-  let fieldRight = w;
-  let fieldTop = 0;
-  let fieldBottom = h;
-  if (phone) {
-    const gap = room.slot.r - room.slot.l;
-    if (room.shape === 'side' && gap >= 150) {
-      stripWidth = Math.min(360, gap);
-      cx = (room.slot.l + room.slot.r) / 2;
-      top = room.slot.t + 10;
-      fieldTop = room.clear.t;
-    } else {
-      stripWidth = Math.min(360, room.clear.r - room.clear.l);
-      cx = (room.clear.l + room.clear.r) / 2;
-      top = room.clear.t + 10;
-      fieldTop = top + 24;
-    }
-    fieldRight = room.shape === 'side' ? room.clear.r : w;
-    fieldBottom = Math.max(fieldTop + 60, room.clear.b);
-  }
-  ctx.font = FONT;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(8, 12, 20, 0.45)';
-  ctx.fillRect(cx - stripWidth / 2, top - 10, stripWidth, 20);
-  const span = Math.PI * 0.6;
-  const onStrip = (bearing: number): number | null => {
-    let rel = bearing - heading;
-    while (rel > Math.PI) rel -= Math.PI * 2;
-    while (rel < -Math.PI) rel += Math.PI * 2;
-    if (Math.abs(rel) > span) return null;
-    return cx + (rel / span) * (stripWidth / 2 - 8);
-  };
-  const letters: Array<[string, number]> = [['N', 0], ['E', Math.PI / 2], ['S', Math.PI], ['W', -Math.PI / 2]];
-  for (const [letter, bearing] of letters) {
-    const x = onStrip(bearing);
-    if (x === null) continue;
-    ctx.fillStyle = letter === 'N' ? 'rgba(255, 230, 190, 0.95)' : 'rgba(210, 220, 240, 0.6)';
-    ctx.fillText(letter, x, top);
-  }
-  for (let tick = 0; tick < 8; tick += 1) {
-    const x = onStrip((tick / 8) * Math.PI * 2 + Math.PI / 8);
-    if (x === null) continue;
-    ctx.fillStyle = 'rgba(210, 220, 240, 0.3)';
-    ctx.fillRect(x - 0.5, top - 4, 1, 8);
-  }
-  ctx.fillStyle = 'rgba(255, 230, 190, 0.9)';
-  ctx.beginPath();
-  ctx.moveTo(cx, top + 15);
-  ctx.lineTo(cx - 5, top + 21);
-  ctx.lineTo(cx + 5, top + 21);
-  ctx.closePath();
-  ctx.fill();
+  const box = room.clear;
+  if (box.r - box.l < 60 || box.b - box.t < 40) return;
+  pen.save();
+  keepClear(pen, layout);
 
-  // Markers.
-  const margin = phone ? 34 : 46;
-  placed.length = 0;
-  const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
-  if (phone) {
-    // On a narrow view the arrows at the edges also step clear of the markers in view: note where those are first.
-    for (const marker of state.markers) {
-      if (Math.hypot(marker.x - state.playerX, marker.z - state.playerZ) < 6) continue;
-      view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-      if (view.z >= -0.1) continue;
-      const qx = w / 2 + (view.x / (-view.z * tanHalf * camera.aspect)) * (w / 2);
-      const qy = h / 2 - (view.y / (-view.z * tanHalf)) * (h / 2);
-      if (qx > fieldLeft + margin && qx < fieldRight - margin && qy > fieldTop + 12 && qy < fieldBottom - 26) placed.push(qx, qy + 9, 24, 16);
+  // ---- the compass ---------------------------------------------------------
+  s.camera.getWorldDirection(forward);
+  const heading = Math.atan2(forward.x, -forward.z);
+  const gap = room.slot.r - room.slot.l;
+  const inRow = room.shape !== 'upright' && gap >= 180;
+  const strip = Math.min(room.shape === 'wide' ? 380 : 300, inRow ? gap : box.r - box.l);
+  // Centred on the view where the top row allows it.
+  const middle = inRow ? Math.max(room.slot.l + strip / 2, Math.min(room.slot.r - strip / 2, w / 2)) : (box.l + box.r) / 2;
+  const line = inRow ? room.slot.t + 13 : box.t + 13;
+  if (!room.tight || inRow) {
+    pen.fillStyle = 'rgba(6, 10, 18, 0.55)';
+    pen.fillRect(middle - strip / 2, line - 11, strip, 22);
+    const place = (bearing: number): number | null => {
+      let d = (bearing - heading) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d) > 1.7 ? null : middle + (d / 1.7) * (strip / 2 - 10);
+    };
+    pen.font = FONT;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    const points: Array<[string, number]> = [['N', 0], ['E', Math.PI / 2], ['S', Math.PI], ['W', -Math.PI / 2]];
+    for (const [letter, bearing] of points) {
+      const x = place(bearing);
+      if (x !== null) { pen.fillStyle = 'rgba(200, 212, 232, 0.85)'; pen.fillText(letter, x, line); }
+      const tick = place(bearing + Math.PI / 4);
+      if (tick !== null) { pen.fillStyle = 'rgba(200, 212, 232, 0.4)'; pen.fillRect(tick - 0.5, line - 4, 1, 8); }
+    }
+    for (const marker of s.markers) {
+      const x = place(Math.atan2(marker.at.x - s.camera.position.x, -(marker.at.z - s.camera.position.z)));
+      if (x === null) continue;
+      pen.fillStyle = GOLD;
+      pen.beginPath();
+      pen.moveTo(x, line + 10);
+      pen.lineTo(x - 6, line + 19);
+      pen.lineTo(x + 6, line + 19);
+      pen.closePath();
+      pen.fill();
     }
   }
-  /** Whether a box that size, centred there, would touch anything already placed. */
-  const taken = (x: number, y: number, halfWide: number, halfTall: number): boolean => {
-    for (let i = 0; i < placed.length; i += 4) if (Math.abs(placed[i] - x) < placed[i + 2] + halfWide && Math.abs(placed[i + 1] - y) < placed[i + 3] + halfTall) return true;
-    return false;
-  };
-  for (const marker of state.markers) {
-    const distance = Math.hypot(marker.x - state.playerX, marker.z - state.playerZ);
-    const bearing = Math.atan2(marker.x - camera.position.x, -(marker.z - camera.position.z));
-    const pip = onStrip(bearing);
-    ctx.fillStyle = marker.color;
-    if (pip !== null) {
-      ctx.beginPath();
-      ctx.arc(pip, top + 6, 3, 0, Math.PI * 2);
-      ctx.fill();
+  const field: Box = { l: box.l + 24, r: box.r - 24, t: (inRow ? box.t : line + 22) + 14, b: box.b - 16 };
+  if (field.r - field.l < 40 || field.b - field.t < 30) { pen.restore(); return; }
+
+  // ---- places to reach -----------------------------------------------------
+  for (const marker of s.markers) {
+    const away = marker.at.distanceTo(s.from);
+    if (away < 7) continue;
+    const spot = project(marker.at, s.camera, w, h);
+    let { x, y } = spot;
+    const inside = spot.ahead && x > field.l && x < field.r && y > field.t && y < field.b;
+    let angle = 0;
+    if (!inside) {
+      angle = Math.atan2(spot.dy, spot.dx);
+      const cx = (field.l + field.r) / 2;
+      const cy = (field.t + field.b) / 2;
+      const scale = 1 / Math.max(Math.abs(Math.cos(angle)) / ((field.r - field.l) / 2), Math.abs(Math.sin(angle)) / ((field.b - field.t) / 2));
+      x = cx + Math.cos(angle) * scale;
+      y = cy + Math.sin(angle) * scale;
     }
-    view.set(marker.x, marker.y, marker.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    let sx = 0;
-    let sy = 0;
-    let inside = false;
-    if (depth > 0.1) {
-      sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      inside = phone
-        ? sx > fieldLeft + margin && sx < fieldRight - margin && sy > fieldTop + 12 && sy < fieldBottom - 26
-        : sx > margin && sx < w - margin && sy > margin + 30 && sy < h - margin;
+    pen.save();
+    pen.translate(x, y);
+    pen.fillStyle = 'rgba(6, 10, 18, 0.72)';
+    pen.beginPath();
+    pen.arc(0, 0, 15, 0, Math.PI * 2);
+    pen.fill();
+    pen.strokeStyle = GOLD;
+    pen.lineWidth = 2;
+    pen.stroke();
+    pen.fillStyle = GOLD;
+    if (!inside) {
+      pen.save();
+      pen.rotate(angle);
+      pen.beginPath();
+      pen.moveTo(24, 0);
+      pen.lineTo(17, -6);
+      pen.lineTo(17, 6);
+      pen.closePath();
+      pen.fill();
+      pen.restore();
     }
-    if (distance < 6) continue;
-    const pulse = marker.urgent && !state.reducedMotion ? 1 + 0.15 * Math.sin(state.time * 6) : 1;
-    if (inside) {
-      const size = 6 * pulse;
-      ctx.globalAlpha = Math.min(1, 0.35 + distance / 40);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - size);
-      ctx.lineTo(sx + size, sy);
-      ctx.lineTo(sx, sy + size);
-      ctx.lineTo(sx - size, sy);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.9)';
-      ctx.fillText(`${Math.round(distance)} m`, sx, sy + size + 11);
-      ctx.globalAlpha = 1;
-    } else {
-      // Off screen: an arrow on the edge, pointing the way.
-      let dx = view.x;
-      let dy = -view.y;
-      // Behind the camera: send the arrow to the bottom edge, on the side to turn towards.
-      if (depth <= 0.1) { dy = Math.abs(dy) + Math.abs(view.z) * 0.5 + 0.001; if (Math.abs(dx) < 0.001) dx = 0.001; }
-      const angle = Math.atan2(dy, dx);
-      const rx = phone ? (fieldRight - fieldLeft) / 2 - margin : w / 2 - margin;
-      const ry = phone ? Math.max(20, (fieldBottom - fieldTop) / 2 - 18) : h / 2 - margin - 10;
-      const scale = 1 / Math.max(Math.abs(Math.cos(angle)) / rx, Math.abs(Math.sin(angle)) / ry);
-      let ex = (phone ? (fieldLeft + fieldRight) / 2 : w / 2) + Math.cos(angle) * scale;
-      // Kept above the meters and counters along the bottom.
-      let ey = phone ? (fieldTop + fieldBottom) / 2 + Math.sin(angle) * scale : Math.min(h - 124, h / 2 + 10 + Math.sin(angle) * scale);
-      // On a tablet, where the kit shows its action buttons on a wide view: not under them.
-      if (!phone && room.touch && ex > room.buttons.l - 30 && ey > room.buttons.t - 24 && ey < room.buttons.b + 24) ex = room.buttons.l - 30;
-      const words = `${Math.round(distance)} m`;
-      const wordsX = ex - Math.cos(angle) * 26;
-      const wordsDown = -Math.sin(angle) * 20;
-      let worded = true;
-      if (phone) {
-        // On a narrow view an arrow and its distance take the nearest free row on their edge, instead of sitting on
-        // another arrow or on a marker in view. With no row free the arrow goes without its distance.
-        const half = ctx.measureText(words).width / 2 + 3;
-        worded = false;
-        for (let step = 0; step < 28 && !worded; step += 1) {
-          for (const sign of step === 0 ? [1] : [1, -1]) {
-            const y = ey + sign * step * 8;
-            if (y < fieldTop + 10 || y > fieldBottom - 10) continue;
-            if (taken(ex, y, 13, 10) || taken(wordsX, y + wordsDown, half, 9)) continue;
-            ey = y;
-            worded = true;
-            break;
-          }
-        }
-        if (worded) placed.push(ex, ey, 13, 10, wordsX, ey + wordsDown, half, 9);
+    if (marker.kind === 'breaker') { pen.fillRect(-5, -7, 10, 14); pen.fillStyle = '#0a0f1a'; pen.fillRect(-1.5, -4, 3, 5); } else if (marker.kind === 'signal') { pen.scale(11, 11); batPath(pen); pen.fill(); } else {
+      pen.beginPath();
+      for (const [px, py] of [[2, -9], [-6, 2], [-1, 2], [-2, 9], [6, -2], [1, -2]]) pen.lineTo(px, py);
+      pen.closePath();
+      pen.fill();
+    }
+    pen.restore();
+    label(pen, `${Math.round(away)} m`, x, y + (y > field.b - 30 ? -28 : 28), box);
+  }
+
+  // ---- goons who have noticed something -------------------------------------
+  for (const eye of s.eyes) {
+    const spot = project(eye.at, s.camera, w, h);
+    if (!spot.ahead || spot.x < box.l + 8 || spot.x > box.r - 8 || spot.y < field.t || spot.y > box.b - 10) continue;
+    pen.fillStyle = 'rgba(6, 10, 18, 0.7)';
+    pen.fillRect(spot.x - 7, spot.y - 22, 14, 22);
+    pen.fillStyle = eye.hunting ? '#ff6a4a' : GOLD;
+    const full = eye.hunting ? 1 : eye.sure;
+    pen.fillRect(spot.x - 2.5, spot.y - 6 - 13 * full, 5, 13 * full);
+    pen.fillRect(spot.x - 2.5, spot.y - 4, 5, 3);
+  }
+
+  // ---- aim -----------------------------------------------------------------
+  if (s.mark) {
+    const spot = project(s.mark, s.camera, w, h);
+    if (spot.ahead) {
+      pen.strokeStyle = '#8fd0ff';
+      pen.lineWidth = 2;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        pen.beginPath();
+        pen.moveTo(spot.x + sx * 15, spot.y + sy * 8);
+        pen.lineTo(spot.x + sx * 15, spot.y + sy * 15);
+        pen.lineTo(spot.x + sx * 8, spot.y + sy * 15);
+        pen.stroke();
       }
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(11 * pulse, 0);
-      ctx.lineTo(-6, -7 * pulse);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-6, 7 * pulse);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = 'rgba(240, 236, 226, 0.85)';
-      if (worded) ctx.fillText(words, wordsX, ey + wordsDown);
+    }
+  }
+  if (s.ledge) {
+    const spot = project(s.ledge, s.camera, w, h);
+    if (spot.ahead) {
+      const r = s.calm ? 12 : 12 + Math.sin(s.time * 6) * 1.5;
+      pen.lineWidth = 5;
+      pen.strokeStyle = 'rgba(6, 10, 18, 0.6)';
+      pen.beginPath();
+      pen.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+      pen.stroke();
+      pen.lineWidth = 2.5;
+      pen.strokeStyle = GOLD;
+      pen.stroke();
+      pen.fillStyle = GOLD;
+      pen.beginPath();
+      pen.arc(spot.x, spot.y, 3, 0, Math.PI * 2);
+      pen.fill();
     }
   }
 
-  // The ring that fills while lighting.
-  if (state.channel) {
-    view.set(state.channel.x, state.channel.y, state.channel.z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = -view.z;
-    if (depth > 0.1) {
-      const sx = w / 2 + (view.x / (depth * tanHalf * camera.aspect)) * (w / 2);
-      const sy = h / 2 - (view.y / (depth * tanHalf)) * (h / 2);
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(10, 14, 22, 0.6)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 190, 110, 0.95)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 20, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, state.channel.progress));
-      ctx.stroke();
-    }
+  // ---- the generator within reach ------------------------------------------
+  if (s.dial) {
+    const spot = project(s.dial.at, s.camera, w, h);
+    const x = Math.max(field.l + 10, Math.min(field.r - 10, spot.ahead ? spot.x : (field.l + field.r) / 2));
+    const y = Math.max(field.t + 24, Math.min(field.b - 56, spot.y));
+    pen.lineWidth = 7;
+    pen.strokeStyle = 'rgba(6, 10, 18, 0.75)';
+    pen.beginPath();
+    pen.arc(x, y, 24, 0, Math.PI * 2);
+    pen.stroke();
+    pen.strokeStyle = GOLD;
+    pen.beginPath();
+    pen.arc(x, y, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, s.dial.charge));
+    pen.stroke();
+    label(pen, s.dial.words, x, y + 44, box);
   }
+  pen.restore();
 }

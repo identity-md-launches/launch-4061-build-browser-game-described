@@ -1,142 +1,120 @@
-// Every sound is made here from oscillators and noise: wind, a slow pad that
-// warms as braziers are lit, fire, the robot's motor, and each effect.
-// Everything connects to the kit's output, so volume and pause just work.
+// All the sound, made from oscillators and noise: wind and rain, a dark pad
+// that grows brighter as the city gets its light back, low strings and drums
+// when somebody is after you, and every effect. It all goes to the kit's
+// output, so volume, mute and pause just work.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'pulse' | 'empty' | 'dash' | 'ignite' | 'hiss' | 'die' | 'bite' | 'bell' | 'slam' | 'rumble' | 'wound' | 'win' | 'lose' | 'gate' | 'ready';
+export type SoundName =
+  | 'jump' | 'land' | 'cape' | 'grapple' | 'catch' | 'vault' | 'throw' | 'empty' | 'swing' | 'thud' | 'ko' | 'pop' | 'laugh' | 'hurt'
+  | 'switch' | 'spotted' | 'shot' | 'ignite' | 'signal' | 'win' | 'lose' | 'fall' | 'step' | 'thunder' | 'gust' | 'warn';
 
 export interface SoundState {
-  /** 0 to 1: how many braziers burn. */
-  warmth: number;
-  /** 0 to 1: how fast the robot is rolling. */
-  speed: number;
-  /** 0 to 1: how close the nearest burning brazier is. */
-  fire: number;
-  /** 0 to 1: how close the nearest wisp is. */
+  /** Speed through the air, 0 to 1. */
+  air: number;
+  /** Somebody is hunting him, 0 to 1. */
   danger: number;
+  /** How many districts are lit, 0 to 1. */
+  power: number;
+  /** How close the gas is, 0 to 1. */
+  gas: number;
+  /** Nearness of a running generator, 0 to 1. */
+  hum: number;
 }
 
 export interface Sound {
   update(dt: number, state: SoundState): void;
-  play(name: SoundName): void;
-  /** The rising tone while a brazier is being lit. 0 stops it. */
-  channel(progress: number): void;
+  /** near is 0 to 1, side -1 (left) to 1 (right). */
+  play(name: SoundName, near?: number, side?: number): void;
+  /** The generator turning over: 0 is silent. */
+  crank(progress: number): void;
 }
 
-const D = 146.83;
-const semitone = (n: number): number => D * Math.pow(2, n / 12);
-// Four slow chords over D: bare and cold. The warm notes are added as the garden lights up.
-const CHORDS: number[][] = [[-12, -5, 0, 3], [-16, -9, -4, 3], [-14, -7, -2, 5], [-17, -10, -5, 2]];
-const BRIGHT: number[][] = [[12, 15, 19, 24], [8, 12, 15, 20], [10, 14, 17, 22], [7, 11, 14, 19]];
+const ROOT = 73.42;
+const note = (semitones: number): number => ROOT * Math.pow(2, semitones / 12);
+const CHORDS: number[][] = [[0, 7, 12, 15], [-4, 8, 12, 15], [-7, 5, 8, 12], [-5, 7, 11, 14]];
+const BELLS: number[][] = [[24, 27, 31, 36], [24, 27, 32, 36], [24, 29, 32, 36], [23, 26, 31, 35]];
 
 export function createSound(kit: Kit): Sound {
   const { ctx, out } = kit.audio;
+  const press = ctx.createDynamicsCompressor();
+  press.threshold.value = -16;
+  press.ratio.value = 4;
+  press.connect(out);
   const dry = ctx.createGain();
-  dry.gain.value = 1;
-  dry.connect(out);
+  dry.connect(press);
 
-  // A generated room: decaying noise.
-  const seconds = 2.6;
+  const seconds = 3;
   const impulse = ctx.createBuffer(2, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
   for (let channel = 0; channel < 2; channel += 1) {
     const data = impulse.getChannelData(channel);
-    for (let i = 0; i < data.length; i += 1) {
-      const t = i / data.length;
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 3.2);
-    }
+    for (let i = 0; i < data.length; i += 1) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 3.4);
   }
   const reverb = ctx.createConvolver();
   reverb.buffer = impulse;
   const wet = ctx.createGain();
-  wet.gain.value = 0.32;
-  reverb.connect(wet).connect(out);
+  wet.gain.value = 0.34;
+  reverb.connect(wet).connect(press);
   const send = ctx.createGain();
-  send.gain.value = 1;
   send.connect(reverb);
 
-  const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-  const noiseData = noiseBuffer.getChannelData(0);
-  for (let i = 0; i < noiseData.length; i += 1) noiseData[i] = Math.random() * 2 - 1;
-  const noiseLoop = (): AudioBufferSourceNode => {
-    const node = ctx.createBufferSource();
-    node.buffer = noiseBuffer;
-    node.loop = true;
-    node.start();
-    return node;
+  const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const grains = noise.getChannelData(0);
+  for (let i = 0; i < grains.length; i += 1) grains[i] = Math.random() * 2 - 1;
+  /** A steady band of noise. */
+  const bed = (type: BiquadFilterType, frequency: number, q: number): { filter: BiquadFilterNode; gain: GainNode } => {
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    source.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(filter).connect(gain).connect(dry);
+    source.start(0, Math.random());
+    return { filter, gain };
   };
+  const wind = bed('bandpass', 420, 0.8);
+  const rain = bed('highpass', 5200, 0.3);
+  const rush = bed('bandpass', 900, 0.6);
+  const hiss = bed('bandpass', 2600, 1.1);
 
-  // Wind: two bands of noise that swell and shift.
-  const windFilter = ctx.createBiquadFilter();
-  windFilter.type = 'bandpass';
-  windFilter.frequency.value = 420;
-  windFilter.Q.value = 0.7;
-  const windGain = ctx.createGain();
-  windGain.gain.value = 0.12;
-  noiseLoop().connect(windFilter).connect(windGain).connect(dry);
-  windGain.connect(send);
-  const lowFilter = ctx.createBiquadFilter();
-  lowFilter.type = 'lowpass';
-  lowFilter.frequency.value = 110;
-  const lowGain = ctx.createGain();
-  lowGain.gain.value = 0.22;
-  noiseLoop().connect(lowFilter).connect(lowGain).connect(dry);
-
-  // Pad: four voices, two detuned saws each, through one filter that opens with warmth.
   const padFilter = ctx.createBiquadFilter();
   padFilter.type = 'lowpass';
-  padFilter.frequency.value = 320;
-  padFilter.Q.value = 0.8;
+  padFilter.frequency.value = 260;
   const padGain = ctx.createGain();
-  padGain.gain.value = 0.0;
+  padGain.gain.value = 0;
   padFilter.connect(padGain).connect(dry);
   padGain.connect(send);
-  const voices: OscillatorNode[][] = CHORDS[0].map((note) => [-5, 6].map((cents) => {
+  const voices = CHORDS[0].map((n) => [-6, 5].map((cents) => {
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.value = semitone(note);
+    osc.frequency.value = note(n);
     osc.detune.value = cents;
     osc.connect(padFilter);
     osc.start();
     return osc;
   }));
 
-  // Fire bed and the motor.
-  const fireFilter = ctx.createBiquadFilter();
-  fireFilter.type = 'bandpass';
-  fireFilter.frequency.value = 900;
-  fireFilter.Q.value = 0.4;
-  const fireGain = ctx.createGain();
-  fireGain.gain.value = 0;
-  noiseLoop().connect(fireFilter).connect(fireGain).connect(dry);
-  const motor = ctx.createOscillator();
-  motor.type = 'sawtooth';
-  motor.frequency.value = 52;
-  const motorFilter = ctx.createBiquadFilter();
-  motorFilter.type = 'lowpass';
-  motorFilter.frequency.value = 340;
-  const motorGain = ctx.createGain();
-  motorGain.gain.value = 0;
-  motor.connect(motorFilter).connect(motorGain).connect(dry);
-  motor.start();
+  const motor = (type: OscillatorType, frequency: number, cutoff: number): { osc: OscillatorNode; gain: GainNode } => {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.value = frequency;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    osc.connect(filter).connect(gain).connect(dry);
+    osc.start();
+    return { osc, gain };
+  };
+  const hum = motor('sawtooth', 60, 420);
+  const starter = motor('square', 40, 900);
 
-  // The lighting tone.
-  const lightTone = ctx.createOscillator();
-  lightTone.type = 'triangle';
-  const lightGain = ctx.createGain();
-  lightGain.gain.value = 0;
-  lightTone.connect(lightGain).connect(dry);
-  lightGain.connect(send);
-  lightTone.start();
-
-  // Heartbeat-like throb when something is close.
-  const dread = ctx.createOscillator();
-  dread.type = 'sine';
-  dread.frequency.value = 49;
-  const dreadGain = ctx.createGain();
-  dreadGain.gain.value = 0;
-  dread.connect(dreadGain).connect(dry);
-  dread.start();
-
+  let place: AudioNode = dry;
+  let level = 1;
   const tone = (type: OscillatorType, from: number, to: number, start: number, length: number, peak: number, echo = 0.3, attack = 0.008) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -144,17 +122,17 @@ export function createSound(kit: Kit): Sound {
     osc.frequency.setValueAtTime(from, start);
     if (to !== from) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), start + length);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(peak, start + attack);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * level), start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    osc.connect(gain).connect(dry);
+    osc.connect(gain).connect(place);
     if (echo > 0) { const e = ctx.createGain(); e.gain.value = echo; gain.connect(e).connect(send); }
     osc.start(start);
     osc.stop(start + length + 0.05);
   };
   const hush = (kind: BiquadFilterType, from: number, to: number, start: number, length: number, peak: number, echo = 0.2, attack = 0.01, q = 0.8) => {
-    const node = ctx.createBufferSource();
-    node.buffer = noiseBuffer;
-    node.loop = true;
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    source.loop = true;
     const filter = ctx.createBiquadFilter();
     filter.type = kind;
     filter.Q.value = q;
@@ -162,106 +140,184 @@ export function createSound(kit: Kit): Sound {
     if (to !== from) filter.frequency.exponentialRampToValueAtTime(to, start + length);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(peak, start + attack);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * level), start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    node.connect(filter).connect(gain).connect(dry);
+    source.connect(filter).connect(gain).connect(place);
     if (echo > 0) { const e = ctx.createGain(); e.gain.value = echo; gain.connect(e).connect(send); }
-    node.start(start, Math.random());
-    node.stop(start + length + 0.05);
+    source.start(start, Math.random());
+    source.stop(start + length + 0.05);
+  };
+  /** One "ha": a buzz through two mouth shapes. */
+  const ha = (start: number, pitch: number, peak: number) => {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(pitch * 1.15, start);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.8, start + 0.13);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * level), start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
+    for (const [frequency, amount] of [[820, 1], [1450, 0.6]]) {
+      const mouth = ctx.createBiquadFilter();
+      mouth.type = 'bandpass';
+      mouth.frequency.value = frequency;
+      mouth.Q.value = 6;
+      const part = ctx.createGain();
+      part.gain.value = amount;
+      osc.connect(mouth).connect(part).connect(gain);
+    }
+    gain.connect(place);
+    gain.connect(send);
+    osc.start(start);
+    osc.stop(start + 0.18);
+    hush('bandpass', 1500, 900, start, 0.06, peak * 0.25, 0.2, 0.006);
   };
 
+  let clock = 0;
   let chord = 0;
   let chordAt = 0;
   let beatAt = 0;
-  let crackleAt = 0;
-  let clock = 0;
-  let last: SoundState = { warmth: 0, speed: 0, fire: 0, danger: 0 };
+  let beat = 0;
 
   return {
     update(dt, state) {
-      last = state;
       clock += dt;
       const now = ctx.currentTime;
-      windFilter.frequency.setTargetAtTime(380 + Math.sin(clock * 0.11) * 160 + Math.sin(clock * 0.37) * 90, now, 0.4);
-      windGain.gain.setTargetAtTime(0.1 + Math.sin(clock * 0.19) * 0.045 + Math.sin(clock * 0.53) * 0.02 - state.warmth * 0.03, now, 0.4);
-      padFilter.frequency.setTargetAtTime(300 + state.warmth * 1500, now, 1.2);
-      padGain.gain.setTargetAtTime(0.05 + state.warmth * 0.035, now, 1.5);
-      fireGain.gain.setTargetAtTime(state.fire * 0.16, now, 0.3);
-      motorGain.gain.setTargetAtTime(state.speed * 0.05, now, 0.08);
-      motor.frequency.setTargetAtTime(50 + state.speed * 46, now, 0.1);
-      dreadGain.gain.setTargetAtTime(state.danger * 0.22 * (0.55 + 0.45 * Math.sin(clock * 7.5)), now, 0.05);
+      wind.filter.frequency.setTargetAtTime(360 + Math.sin(clock * 0.13) * 130 + Math.sin(clock * 0.41) * 80, now, 0.4);
+      wind.gain.gain.setTargetAtTime(0.13 + Math.sin(clock * 0.21) * 0.05, now, 0.4);
+      rain.gain.gain.setTargetAtTime(0.018, now, 0.8);
+      rush.gain.gain.setTargetAtTime(state.air * state.air * 0.42, now, 0.12);
+      rush.filter.frequency.setTargetAtTime(500 + state.air * 1300, now, 0.12);
+      hiss.gain.gain.setTargetAtTime(state.gas * 0.06 * (0.7 + 0.3 * Math.sin(clock * 5)), now, 0.2);
+      padFilter.frequency.setTargetAtTime(240 + state.power * 1100 + state.danger * 260, now, 0.9);
+      padGain.gain.setTargetAtTime(0.06 + state.power * 0.025, now, 1);
+      hum.gain.gain.setTargetAtTime(state.hum * 0.09, now, 0.3);
 
       if (now >= chordAt) {
-        chordAt = now + 9;
+        chordAt = now + 7.2;
         chord = (chord + 1) % CHORDS.length;
-        voices.forEach((pair, v) => pair.forEach((osc) => osc.frequency.setTargetAtTime(semitone(CHORDS[chord][v]), now, 1.4)));
+        voices.forEach((pair, v) => pair.forEach((osc) => osc.frequency.setTargetAtTime(note(CHORDS[chord][v]), now, 0.5)));
       }
-      // Plucked notes over the pad, more of them as the garden warms.
       if (beatAt < now - 1) beatAt = now;
       while (beatAt < now + 0.15) {
-        if (Math.random() < 0.12 + last.warmth * 0.7) {
-          const notes = BRIGHT[chord];
-          const pick = notes[Math.floor(Math.random() * notes.length)] - (Math.random() < 0.3 ? 12 : 0);
-          tone('triangle', semitone(pick), semitone(pick), beatAt, 1.6, 0.035 + last.warmth * 0.03, 0.9, 0.01);
+        place = dry;
+        level = 1;
+        const strong = beat % 4 === 0;
+        // Low strings keep walking; drums join them when the goons do.
+        const pulse = 0.05 + state.danger * 0.12;
+        tone('sawtooth', note(CHORDS[chord][0] + (beat % 8 === 6 ? 3 : 0)), note(CHORDS[chord][0]), beatAt, 0.2, pulse * (strong ? 1.2 : 0.7), 0.25, 0.012);
+        if (state.danger > 0.25) {
+          if (strong) tone('sine', 118, 44, beatAt, 0.32, 0.42 * state.danger, 0.2);
+          if (beat % 8 === 4 || beat % 8 === 7) hush('bandpass', 1700, 700, beatAt, 0.12, 0.16 * state.danger, 0.4);
         }
-        beatAt += 0.6;
-      }
-      if (crackleAt < now - 1) crackleAt = now;
-      while (crackleAt < now + 0.1) {
-        if (last.fire > 0.05) hush('highpass', 1800 + Math.random() * 2500, 1800, crackleAt, 0.03 + Math.random() * 0.04, last.fire * (0.05 + Math.random() * 0.12), 0, 0.002);
-        crackleAt += 0.04 + Math.random() * 0.22;
+        if (Math.random() < 0.05 + state.power * 0.28) {
+          const list = BELLS[chord];
+          const n = note(list[Math.floor(Math.random() * list.length)]);
+          tone('triangle', n, n, beatAt, 1.6, 0.03 + state.power * 0.02, 0.9);
+        }
+        beat += 1;
+        beatAt += 0.225;
       }
     },
-    channel(progress) {
+    crank(progress) {
       const now = ctx.currentTime;
-      lightGain.gain.setTargetAtTime(progress > 0 ? 0.07 : 0, now, 0.04);
-      lightTone.frequency.setTargetAtTime(semitone(12) * (1 + progress), now, 0.05);
+      starter.gain.gain.setTargetAtTime(progress > 0 ? 0.05 + progress * 0.05 : 0, now, 0.05);
+      starter.osc.frequency.setTargetAtTime(34 + progress * 70 + Math.sin(clock * 34) * 5, now, 0.03);
     },
-    play(name) {
-      const now = ctx.currentTime + 0.005;
-      if (name === 'pulse') {
-        tone('sine', 190, 760, now, 0.5, 0.3, 0.6);
-        tone('sine', 90, 40, now, 0.45, 0.4, 0.1);
-        hush('bandpass', 900, 5200, now, 0.4, 0.22, 0.5);
+    play(name, near = 1, side = 0) {
+      if (near <= 0.02) return;
+      const now = ctx.currentTime + 0.004;
+      level = near;
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-0.85, Math.min(0.85, side));
+      pan.connect(dry);
+      place = pan;
+      if (name === 'jump') {
+        hush('bandpass', 500, 1500, now, 0.16, 0.16, 0.1);
+      } else if (name === 'land') {
+        tone('sine', 110, 42, now, 0.2, 0.4, 0.1);
+        hush('lowpass', 700, 160, now, 0.16, 0.34, 0.15);
+      } else if (name === 'step') {
+        hush('lowpass', 620, 220, now, 0.06, 0.13, 0.05, 0.004);
+      } else if (name === 'cape') {
+        hush('lowpass', 300, 1400, now, 0.12, 0.45, 0.15, 0.03);
+        hush('lowpass', 1200, 260, now + 0.1, 0.22, 0.4, 0.2);
+      } else if (name === 'grapple') {
+        hush('highpass', 1500, 5200, now, 0.1, 0.26, 0.3, 0.003);
+        tone('square', 540, 130, now, 0.09, 0.09, 0.2);
+        tone('sawtooth', 190, 520, now + 0.05, 0.5, 0.05, 0.1);
+      } else if (name === 'catch') {
+        tone('triangle', 1750, 1650, now, 0.3, 0.13, 0.7, 0.002);
+        tone('triangle', 2620, 2580, now, 0.22, 0.07, 0.6, 0.002);
+      } else if (name === 'vault') {
+        hush('bandpass', 350, 2400, now, 0.42, 0.42, 0.3, 0.05);
+      } else if (name === 'gust') {
+        hush('bandpass', 260, 900, now, 0.3, 0.34, 0.1, 0.05);
+      } else if (name === 'throw') {
+        for (let i = 0; i < 4; i += 1) hush('bandpass', 2400, 3600, now + i * 0.055, 0.05, 0.2 - i * 0.035, 0.2, 0.01, 3);
       } else if (name === 'empty') {
-        tone('square', 130, 100, now, 0.12, 0.05, 0);
-      } else if (name === 'dash') {
-        hush('bandpass', 500, 2600, now, 0.24, 0.3, 0.2, 0.02, 1.4);
+        tone('square', 150, 110, now, 0.09, 0.05, 0);
+      } else if (name === 'swing') {
+        hush('bandpass', 700, 1900, now, 0.16, 0.24, 0.1, 0.03, 1.4);
+      } else if (name === 'thud') {
+        tone('sine', 170, 58, now, 0.16, 0.45, 0.15);
+        hush('lowpass', 1500, 300, now, 0.1, 0.4, 0.15, 0.003);
+      } else if (name === 'ko') {
+        tone('sine', 150, 38, now, 0.34, 0.6, 0.3);
+        hush('lowpass', 2300, 260, now, 0.2, 0.55, 0.3, 0.003);
+        tone('triangle', 880, 420, now, 0.18, 0.08, 0.6);
+      } else if (name === 'pop') {
+        hush('highpass', 900, 3000, now, 0.07, 0.7, 0.5, 0.002);
+        tone('sine', 420, 90, now, 0.09, 0.4, 0.2, 0.002);
+        hush('bandpass', 3200, 1300, now + 0.04, 1.1, 0.2, 0.3, 0.03);
+      } else if (name === 'laugh') {
+        const pitch = 210 + Math.random() * 120;
+        for (let i = 0; i < 7; i += 1) ha(now + i * 0.16 + (i > 3 ? 0.09 : 0), pitch * (1.18 - i * 0.045), 0.42);
+      } else if (name === 'hurt') {
+        tone('square', 130, 52, now, 0.24, 0.2, 0.2);
+        hush('lowpass', 900, 150, now, 0.26, 0.55, 0.2);
+      } else if (name === 'spotted') {
+        tone('sawtooth', note(23), note(23), now, 0.5, 0.11, 0.7, 0.01);
+        tone('sawtooth', note(24), note(24), now, 0.5, 0.11, 0.7, 0.01);
+        tone('sawtooth', note(30), note(30), now + 0.09, 0.45, 0.09, 0.7, 0.01);
+      } else if (name === 'shot') {
+        hush('lowpass', 3800, 300, now, 0.16, 0.62, 0.5, 0.002);
+        tone('sine', 230, 50, now, 0.12, 0.4, 0.2, 0.002);
+      } else if (name === 'switch') {
+        tone('square', 210, 70, now, 0.1, 0.24, 0.3, 0.002);
+        hush('lowpass', 2600, 400, now, 0.12, 0.6, 0.4, 0.002);
+        tone('sawtooth', 100, 100, now + 0.08, 0.7, 0.09, 0.4, 0.02);
+        tone('triangle', note(24), note(24), now + 0.12, 0.9, 0.1, 0.9);
+        tone('triangle', note(31), note(31), now + 0.24, 1.1, 0.1, 0.9);
+      } else if (name === 'warn') {
+        tone('triangle', note(19), note(18), now, 0.5, 0.12, 0.6);
+        tone('triangle', note(19), note(18), now + 0.3, 0.5, 0.12, 0.6);
       } else if (name === 'ignite') {
-        hush('lowpass', 900, 160, now, 0.9, 0.6, 0.5, 0.03);
-        tone('sine', 70, 45, now, 0.6, 0.45, 0.1);
-        [0, 4, 7, 12, 16].forEach((n, i) => tone('triangle', semitone(n + 12), semitone(n + 12), now + 0.08 + i * 0.09, 1.8, 0.07, 1));
-      } else if (name === 'hiss') {
-        hush('highpass', 2400, 5200, now, 0.75, 0.16, 0.3, 0.5);
-      } else if (name === 'die') {
-        tone('sine', 640, 80, now, 0.42, 0.16, 0.6);
-        hush('bandpass', 2400, 500, now, 0.35, 0.12, 0.4);
-      } else if (name === 'bite') {
-        tone('square', 120, 48, now, 0.26, 0.24, 0.2);
-        hush('lowpass', 500, 120, now, 0.3, 0.5, 0.2);
-      } else if (name === 'bell') {
-        const partials: Array<[number, number, number]> = [[0.5, 0.3, 7], [1, 0.34, 6], [2, 0.2, 4.4], [2.76, 0.13, 3], [5.4, 0.07, 1.8], [8.9, 0.04, 1]];
-        for (const [ratio, peak, length] of partials) tone('sine', D * ratio, D * ratio, now, length, peak, 0.7, 0.004);
-        hush('bandpass', 2600, 2600, now, 0.08, 0.2, 0.4, 0.002);
-      } else if (name === 'slam') {
-        tone('sine', 82, 28, now, 0.9, 0.7, 0.3);
-        hush('lowpass', 420, 80, now, 0.8, 0.7, 0.5);
-      } else if (name === 'rumble') {
-        tone('sawtooth', 36, 62, now, 1.4, 0.16, 0.3, 1.1);
-      } else if (name === 'wound') {
-        tone('sawtooth', 220, 60, now, 0.7, 0.14, 0.7);
-        tone('sawtooth', 233, 55, now, 0.7, 0.12, 0.7);
-        hush('bandpass', 1500, 300, now, 0.6, 0.2, 0.6);
+        tone('sine', 60, 34, now, 1.6, 0.8, 0.3);
+        hush('lowpass', 180, 1600, now, 1.5, 0.45, 0.4, 0.5);
+        tone('sawtooth', 40, 120, now, 1.7, 0.16, 0.3, 0.4);
+        [0, 7, 12, 16, 19, 24].forEach((n, i) => tone('triangle', note(n + 12), note(n + 12), now + 0.35 + i * 0.13, 2.4, 0.1, 1));
+        for (let i = 0; i < 9; i += 1) tone('square', 95 + Math.random() * 40, 60, now + 0.5 + i * 0.17, 0.05, 0.06, 0.6);
+      } else if (name === 'signal') {
+        tone('sine', 52, 48, now, 2.6, 0.7, 0.5, 0.05);
+        [0, 3, 7, 12, 15].forEach((n) => tone('sawtooth', note(n), note(n), now + 0.1, 3, 0.05, 1, 0.5));
       } else if (name === 'win') {
-        [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => tone('triangle', semitone(n), semitone(n), now + i * 0.15, 2.4, 0.13, 1));
+        [[0, 7, 12], [3, 10, 15], [5, 12, 17], [7, 14, 19, 23]].forEach((set, i) => set.forEach((n) => {
+          tone('sawtooth', note(n + 12), note(n + 12), now + i * 0.42, i === 3 ? 3.2 : 0.7, 0.055, 0.9, 0.03);
+          tone('triangle', note(n + 24), note(n + 24), now + i * 0.42, i === 3 ? 3.2 : 0.7, 0.06, 0.9, 0.02);
+        }));
       } else if (name === 'lose') {
-        [7, 3, 0, -5].forEach((n, i) => tone('triangle', semitone(n - 12), semitone(n - 12.4), now + i * 0.34, 1.8, 0.16, 0.9, 0.03));
-      } else if (name === 'gate') {
-        hush('lowpass', 150, 240, now, 2.8, 0.5, 0.4, 0.3);
-        tone('sawtooth', 44, 58, now, 2.8, 0.1, 0.3, 0.4);
-      } else if (name === 'ready') {
-        tone('sine', semitone(19), semitone(19), now, 0.25, 0.04, 0.5);
+        [12, 8, 3, 0].forEach((n, i) => tone('sawtooth', note(n), note(n - 0.4), now + i * 0.38, 1.7, 0.09, 0.9, 0.04));
+        for (let i = 0; i < 9; i += 1) ha(now + 1 + i * 0.17, 300 - i * 13, 0.3);
+      } else if (name === 'fall') {
+        hush('bandpass', 1600, 260, now, 0.9, 0.5, 0.4, 0.05);
+        tone('sine', 70, 26, now + 0.75, 0.6, 0.8, 0.4);
+      } else if (name === 'thunder') {
+        hush('lowpass', 260, 60, now, 3.4, 0.6, 0.7, 0.12);
+        tone('sine', 48, 28, now, 2.4, 0.3, 0.4, 0.2);
       }
+      place = dry;
+      level = 1;
     },
   };
 }
