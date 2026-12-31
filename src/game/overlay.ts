@@ -10,7 +10,7 @@ import type { HudLayout } from '../platform/kit/types';
 import { hudRoom, keepClear, type Box } from './hudroom';
 import { batPath } from './textures';
 
-export interface Marker { at: THREE.Vector3; kind: 'generator' | 'breaker' | 'signal' }
+export interface Marker { at: THREE.Vector3; kind: 'generator' | 'breaker' | 'signal' | 'boss' }
 
 export interface OverlayState {
   camera: THREE.PerspectiveCamera;
@@ -24,6 +24,13 @@ export interface OverlayState {
   eyes: Array<{ at: THREE.Vector3; sure: number; hunting: boolean }>;
   /** A machine within reach: how far along it is and what to press. */
   dial: { at: THREE.Vector3; charge: number; words: string } | null;
+  /** A word for what was just done, and how long ago. */
+  note: { words: string; age: number } | null;
+  /** The chain, and the share of its time that is left. */
+  chain: number;
+  fuse: number;
+  /** Where the last blow came from, in the world. */
+  blow: THREE.Vector3 | null;
   health: number;
   hurt: number;
   gas: number;
@@ -33,6 +40,7 @@ export interface OverlayState {
 
 const FONT = '600 13px system-ui, -apple-system, Segoe UI, sans-serif';
 const GOLD = '#ffd15c';
+const SPARK = '#8fd0ff';
 const INK = 'rgba(238, 242, 250, 0.95)';
 const view = new THREE.Vector3();
 const forward = new THREE.Vector3();
@@ -136,6 +144,9 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   const field: Box = { l: box.l + 24, r: box.r - 24, t: (inRow ? box.t : line + 22) + 14, b: box.b - 16 };
   if (field.r - field.l < 40 || field.b - field.t < 30) { pen.restore(); return; }
 
+  let crowded = false;
+  const noteX = (box.l + box.r) / 2;
+  const noteY = field.t + 12;
   // ---- places to reach -----------------------------------------------------
   for (const marker of s.markers) {
     const away = marker.at.distanceTo(s.from);
@@ -152,6 +163,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       x = cx + Math.cos(angle) * scale;
       y = cy + Math.sin(angle) * scale;
     }
+    if (Math.abs(x - noteX) < 130 && Math.abs(y - noteY) < 58) crowded = true;
     pen.save();
     pen.translate(x, y);
     pen.fillStyle = 'rgba(6, 10, 18, 0.72)';
@@ -173,7 +185,10 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       pen.fill();
       pen.restore();
     }
-    if (marker.kind === 'breaker') { pen.fillRect(-5, -7, 10, 14); pen.fillStyle = '#0a0f1a'; pen.fillRect(-1.5, -4, 3, 5); } else if (marker.kind === 'signal') { pen.scale(11, 11); batPath(pen); pen.fill(); } else {
+    if (marker.kind === 'breaker') { pen.fillRect(-5, -7, 10, 14); pen.fillStyle = '#0a0f1a'; pen.fillRect(-1.5, -4, 3, 5); } else if (marker.kind === 'signal') { pen.scale(11, 11); batPath(pen); pen.fill(); } else if (marker.kind === 'boss') {
+      // Three organ pipes.
+      for (const [px, tall] of [[-6, 9], [-1.5, 14], [3, 11]]) pen.fillRect(px, 7 - tall, 3, tall);
+    } else {
       pen.beginPath();
       for (const [px, py] of [[2, -9], [-6, 2], [-1, 2], [-2, 9], [6, -2], [1, -2]]) pen.lineTo(px, py);
       pen.closePath();
@@ -181,6 +196,31 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
     }
     pen.restore();
     label(pen, `${Math.round(away)} m`, x, y + (y > field.b - 30 ? -28 : 28), box);
+  }
+
+  // ---- what was just done, and the chain it added to --------------------------
+  if (!crowded) {
+    const fading = s.note ? Math.max(0, Math.min(1, (1.7 - s.note.age) * 3)) : 0;
+    const words = s.note && fading > 0 ? (s.chain > 1 ? `${s.note.words}  x${s.chain}` : s.note.words) : s.chain > 1 ? `Chain x${s.chain}` : '';
+    if (words) {
+      pen.globalAlpha = s.note && s.chain <= 1 ? fading : 1;
+      label(pen, words, noteX, noteY, box, SPARK);
+      if (s.chain > 1) { pen.fillStyle = SPARK; pen.fillRect(noteX - 30, noteY + 13, 60 * s.fuse, 3); }
+      pen.globalAlpha = 1;
+    }
+  }
+
+  // ---- which way the blow came from -----------------------------------------
+  if (s.blow && s.hurt > 0.02) {
+    const spot = project(s.blow, s.camera, w, h);
+    const angle = Math.atan2(spot.dy, spot.dx);
+    pen.globalAlpha = Math.min(1, s.hurt * 1.4);
+    pen.strokeStyle = '#ff6a4a';
+    pen.lineWidth = 6;
+    pen.beginPath();
+    pen.arc(w / 2, h / 2, Math.min(w, h) * 0.17, angle - 0.42, angle + 0.42);
+    pen.stroke();
+    pen.globalAlpha = 1;
   }
 
   // ---- goons who have noticed something -------------------------------------
@@ -199,7 +239,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   if (s.mark) {
     const spot = project(s.mark, s.camera, w, h);
     if (spot.ahead) {
-      pen.strokeStyle = '#8fd0ff';
+      pen.strokeStyle = SPARK;
       pen.lineWidth = 2;
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         pen.beginPath();

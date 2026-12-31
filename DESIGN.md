@@ -12,7 +12,45 @@ A night game for people who want five minutes of rooftop movement. Everything is
 until the player earns light: a district's windows, signs, roof lamps and streets stay off
 until its generator runs, and then the light spreads outward from that roof. Three colours
 carry meaning and nothing else uses them at full strength: gold is where to go or what the
-line will catch, red is danger or a machine without power, green is the Joker's gas.
+line will catch, red is danger or a machine without power, green is the Joker's gas. A fourth,
+pale blue, is the player's own power: the pulse, the chain and what a batarang will hit.
+
+## How a run goes
+
+| Part | What it asks | What is new |
+| --- | --- | --- |
+| The Narrows | 2 breakers, crank, hold the roof 17 s | Lines, gliding, blows from the dark, charge |
+| Old Gotham | 3 breakers, crank, hold 23 s with a second wave | Doormen and whirligigs |
+| Diamond District | 3 breakers, crank, hold 28 s with a bigger second wave | All of them, 12% quicker |
+| The GCPD tower | Break the Calliope's 3 boilers, then reach the lamp | The airship, humbugs, the fastest gas |
+
+Mechanics, and how each leans on the others:
+
+- **Gas** climbs all the time. Lighting a district drives it down 18 m. It ends a run that stalls,
+  but gliding within 6 m of it fills the charge.
+- **Charge and chain** (`nerve.ts`). Close passes by balloons, riding the gas, blows nobody saw,
+  dodged whirligigs and broken boilers fill the charge and raise a score chain, up to 5 times. One
+  hit breaks the chain.
+- **Pulse** (`pulse.ts`, half the charge, 14 m). Dazes goons so one blow drops them, lowers a
+  doorman's door, fells whirligigs, bursts humbugs and balloons and hurts open boilers.
+- **Jump-start**. Strike while cranking spends the same half charge on 60% of the crank, so
+  charge is either safety or speed.
+- **Holding the roof**. A cranked generator has to warm up while a late crew parachutes in and
+  goes for the machine rather than the player. Clearing them speeds it up.
+
+| Opponent | How it behaves | How to beat it |
+| --- | --- | --- |
+| Bruiser | Closes in and swings | Unseen, or two blows |
+| Gunman | Keeps away and shoots | One blow or a batarang |
+| Doorman | A steel door stops anything from the front; one straight rush | Let him pass, drop on him, or pulse |
+| Whirligig | Flying searchlight; wakes crews, then dives | Roll, break its view, batarang, kick, or pulse |
+| Calliope | Shuttered while it plays and drops homing humbugs; opens for 5.4 s | Strike, kick or pulse the open boilers |
+
+Dark Knight changes: hits hurt 35% more, gas climbs 20% faster, crews are 25% quicker, three more
+whirligigs (one in the first district), one more doorman at each generator, tougher boilers,
+quicker humbugs and half the starting charge. Points are worth 25% more.
+
+The doorman, whirligig, humbugs and Calliope are designs made for this game.
 
 ## Colors
 
@@ -31,13 +69,14 @@ Overlay colours, in `src/game/overlay.ts`:
 | `GOLD` | `#ffd15c` | Markers, compass pointers, the ledge ring, the work dial, a goon growing suspicious |
 | `INK` | `rgba(238, 242, 250, 0.95)` | Words beside a marker or dial |
 | plate | `rgba(6, 10, 18, 0.55 to 0.75)` | Behind every word and marker, so it reads over a lit window |
-| batarang brackets | `#8fd0ff` | What a batarang will hit |
-| alarm | `#ff6a4a` | A goon who is hunting (also a full bar, so it is not told by colour alone) |
+| `SPARK` | `#8fd0ff` | What a batarang will hit, the word for what was just done, the chain and its time |
+| alarm | `#ff6a4a` | A goon or whirligig that is hunting (also a full bar, so it is not told by colour alone), and the arc on the side a blow came from |
 
 World colours: fog and sky base `0x0b1322` (`sky.ts`), moonlight `0xa9c2ff`, gas
 `rgb(0.075, 0.2, 0.05)` linear (`surfaces.ts`), lamps `0xffbe70` in the first two districts and
 `0xbfd8ff` in the Diamond District (`city.ts`), a machine without power `0xff2a1a`, a running
-generator `0xffc56a`, a closed breaker `0x54ff7a` (`machines.ts`).
+generator `0xffc56a`, a closed breaker `0x54ff7a` (`machines.ts`). The travelling show's own
+colours are in `carnival.ts`: `RUST` `0xb8482a`, `CREAM` `0xe9dcbd`, `BRASS` `0xb48a3c`, `PLUM` `0x54294a`.
 
 ## Typography
 
@@ -75,12 +114,18 @@ and deco towers.
 
 ## Components
 
-- **Marker** (`Marker`, `overlay.ts`): a gold ring with a bolt (generator), a switch (breaker) or
-  a bat (signal), and a distance. Hidden within 7 m.
+- **Marker** (`Marker`, `overlay.ts`): a gold ring with a bolt (generator), a switch (breaker),
+  organ pipes (the Calliope) or a bat (signal), and a distance. Hidden within 7 m.
 - **Dial** (`OverlayState.dial`): a 48 px ring that fills while a machine is worked, with the
   prompt under it. The words follow the device: "Hold E", "Hold Power" or "Hold X".
 - **Ledge ring and target brackets**: what Grapple and Strike will do if pressed now.
-- **Suspicion bar** (`OverlayState.eyes`): an exclamation mark over a goon that fills up.
+- **Note and chain** (`OverlayState.note`, `chain`, `fuse`): one line under the compass, with a bar
+  for the chain's time. It gives way when a marker is there.
+- **Hit arc** (`OverlayState.blow`): a red arc round the middle of the view.
+- **Kit readouts**: objective; Health, Gas and Charge meters (the label reads "Charge: ready" when a
+  pulse can be paid for); Batarangs, Districts lit and Score.
+- **Lessons** (`teachOnce`, `run.ts`): each shows once a run, when the thing it is about happens.
+- **Suspicion bar** (`OverlayState.eyes`): an exclamation mark over a goon or whirligig that fills up.
 - **Powered surface** (`gassed(material, uniforms, grid)`, `surfaces.ts`): wrap any lit material
   in this to give it the gas, and pass a district's `grid` to make its glow wait for power.
 - **Light shaft** (`beam`, `surfaces.ts`): torches and the Bat-Signal.
@@ -93,8 +138,8 @@ and deco towers.
 - Do honour `kit.reducedMotion`: it stops camera shake and sway, lightning, the wider lens at
   speed, and pulsing on the overlay.
 - Don't use gold for decoration. The player reads it as "go here".
-- Don't add a permanent light for each object. One roving lamp (`machines.ts`) and one roving
-  torch (`goons.ts`) light whatever is nearest.
+- Don't add a permanent light for each object. One roving lamp (`machines.ts`), one roving
+  torch (`goons.ts`) and one flash (`pulse.ts`) light whatever matters now.
 - To add a rooftop job: add a roof to `BREAKERS` in `city.ts`. The model, marker, goal count and
   progress follow from it.
 
@@ -102,40 +147,46 @@ and deco towers.
 
 ### What was run
 
+Stage 2, on the final source unless a row says otherwise.
+
 | Check | Result |
 | --- | --- |
 | `npm run build` (publisher's source check, then Vite) | Passes, no findings |
 | `npx tsc --noEmit` | No errors in `src` |
-| Player who does nothing | Loses at 100 s (Vigilante) and 83 s (Dark Knight) |
-| Scripted player through the real rules, stepping `update` directly | Won 3 of 4 runs of the final source in 131 to 139 s (two on Vigilante, one on Dark Knight). The other Dark Knight run lost to goons |
-| Random input, 16 runs, before the last small edits | No invalid state; progress never went down; every run ended in a loss |
-| Export under a subpath, driven in Chromium by keyboard, touch and a stubbed controller | Each played from Play to the end screen with no console error or failed request. Keyboard also covered pause and Play again |
-| Design probe (`taste.mjs`) at 320, 390 and 1440 | All checks pass but one, below |
+| Player who does nothing | Loses at 105 s (Vigilante) and 86 s (Dark Knight) |
+| Scripted player using only the kit's inputs, stepping `update` directly | Vigilante won 3 of 3, in 202 to 213 s. Dark Knight won 2 of 3, in 209 and 248 s |
+| The same player on the two builds before it (tuning, then wording and marker changes) | Vigilante won 7 of 7, in 189 to 255 s. Dark Knight won 4 of 7, in 208 to 231 s |
+| 19 checks of single rules: every action, pulse, jump-start, door, late crew, close pass, gas, boilers, difficulty, restart | All pass |
+| Random input, 10 runs on Dark Knight | Every run ended in a loss |
+| Random input, 16 runs on Vigilante, on an earlier build | No invalid number, and progress never fell |
+| Export under a subpath in Chromium: keyboard (Play, pulse key, pause, a fall, end screen, Play again) and touch at 390 by 844 and 844 by 390 (Play, Power) | No console error, no failed request, no sideways scroll |
+| Design probe (`taste.mjs`) at 320, 390 and 1440 | All pass but one, below |
 
-The probe and the three input runs used a copy of the export with its default quality set to low
-and its pixel budget cut, because this machine has no GPU and software drawing was too slow. Staged
-moments (glide, goon, generator, breaker, lit district, finale) were looked at in 1280 by 720
-pictures at medium quality, and play in 390 by 844 and 844 by 390 at the default quality.
+The probe and browser runs used a copy of the export with its default quality set to low and its
+pixel budget cut, because this machine has no GPU. The late crew, pulse, doorman, whirligig,
+Calliope and win were looked at in staged 960 by 540 pictures at medium quality, and the late crew,
+pulse and Calliope at 390 by 844 as well.
 
 ### Better Interface review
 
 | Domain | Coverage | Findings |
 | --- | --- | --- |
-| Accessibility | Checked | The title starts from the keyboard with Enter. States are shown by shape as well as colour. Not run: screen reader, native zoom, a real phone |
-| Layout | Checked | Fixed: compass pointers covered the N (`overlay.ts`), now under the strip. No sideways scroll at 320, 390 or 1440 |
-| Writing | Checked | Prompts name the key, button or pad for the device in use. Each loss says why and what to do next time |
-| Typography | Checked | One overlay size. Four sizes on the title screen |
-| Colors | Partly checked | Panel text passes the probe's contrast test. Words over the live 3D view sit on plates and were not measured |
-| UI | Checked | Fixed: glows and beams had hard edges (`textures.ts`, `surfaces.ts`), and a lost run ended inside the gas (`run.ts`) |
+| Accessibility | Checked in the source and pictures | Danger is told by shape as well as colour. `pulse.ts`: flashes drop to a quarter with reduced motion, and the hit pause and shake stop. Not run: screen reader, native zoom, a real phone |
+| Layout | Checked | Fixed: the Calliope's marker covered the boiler to aim at (`run.ts`, `bossMarker`). Open: a distance label can meet the target brackets when both are on one spot |
+| Writing | Checked | Fixed: the briefing was over the probe's word limit (`index.ts`). Prompts name the key, button or pad in use |
+| Typography | Checked | No new size: notes use the overlay's one style |
+| Colors | Partly checked | Blue is used only for the player's own power. Words over the live view sit on plates and were not measured |
+| UI | Checked | Fixed: a whirligig's light washed the whole view red when it held the player (`whirligigs.ts`) |
 
 ### Limits
 
 - The probe's one failure is the kit's panel, which has a border and a shadow together
   (`src/platform/shell.css`). That file is protected, so it was left.
-- Frame rate on a real graphics card was not measured. A busy view draws about 240,000 triangles
-  in about 230 calls.
-- Sound was confirmed only as a signal at the output. Nobody has listened to it.
-- How long a person takes was not measured. The scripted player knows the route.
+- Frame rate on a real graphics card was not measured.
+- Nobody has listened to the sound.
+- No person has played it through. The scripted player knows the route and reacts fast, so expect
+  a person to take longer. A full run was scripted, not played in the browser.
+- A controller was not tried in this stage. The kit's controller code did not change.
 
 ### The delivered `dist`
 

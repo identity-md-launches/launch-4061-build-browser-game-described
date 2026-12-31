@@ -276,6 +276,16 @@ export class Player {
     events.caught(vault);
   }
 
+  /** Thrown upwards off something he landed on in the air. */
+  bounce(up: number): void {
+    this.hooked = null;
+    this.motion = 'air';
+    this.airTime = 0.2;
+    this.body.grounded = false;
+    this.body.velocity.multiplyScalar(0.55);
+    this.body.velocity.y = up;
+  }
+
   /** Lets go of the line, for whatever reason. */
   release(): void {
     this.hooked = null;

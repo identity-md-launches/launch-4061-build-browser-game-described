@@ -28,6 +28,22 @@ npm run build
 stops, naming the file, the line and the reason, if the publisher would refuse the source.
 `npm run check` runs that reading alone. It takes a few seconds and uses no network.
 
+## Preview the built site
+
+`dist/` holds the finished export and needs no build to look at. It uses relative addresses, so
+it works from any folder of a static host.
+
+```bash
+npx vite preview
+```
+
+Rebuild it with `npm run build`. The build writes the template's own `index.html`, which has only
+a placeholder title. The committed `dist/index.html` also carries the game's title, description,
+icon and `og:` tags, so put that `<head>` back after a rebuild and keep the new asset names.
+
+The game in `src/game` is Gotham Blackout. [DESIGN.md](DESIGN.md) says how it plays, how it looks
+and what was checked.
+
 ## How it is split
 
 - `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all

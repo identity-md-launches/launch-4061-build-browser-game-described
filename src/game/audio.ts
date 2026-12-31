@@ -6,7 +6,8 @@ import type { Kit } from '../platform/kit/types';
 
 export type SoundName =
   | 'jump' | 'land' | 'cape' | 'grapple' | 'catch' | 'vault' | 'throw' | 'empty' | 'swing' | 'thud' | 'ko' | 'pop' | 'laugh' | 'hurt'
-  | 'switch' | 'spotted' | 'shot' | 'ignite' | 'signal' | 'win' | 'lose' | 'fall' | 'step' | 'thunder' | 'gust' | 'warn';
+  | 'switch' | 'spotted' | 'shot' | 'ignite' | 'signal' | 'win' | 'lose' | 'fall' | 'step' | 'thunder' | 'gust' | 'warn'
+  | 'pulse' | 'zap' | 'skim' | 'clang' | 'chute' | 'whirr' | 'swoop' | 'crash' | 'steam' | 'boiler' | 'topple' | 'surge' | 'break';
 
 export interface SoundState {
   /** Speed through the air, 0 to 1. */
@@ -19,6 +20,10 @@ export interface SoundState {
   gas: number;
   /** Nearness of a running generator, 0 to 1. */
   hum: number;
+  /** The Calliope is playing, 0 to 1. */
+  organ: number;
+  /** A roof is being held or the last fight is on, 0 to 1: the drums push. */
+  push: number;
 }
 
 export interface Sound {
@@ -33,6 +38,9 @@ const ROOT = 73.42;
 const note = (semitones: number): number => ROOT * Math.pow(2, semitones / 12);
 const CHORDS: number[][] = [[0, 7, 12, 15], [-4, 8, 12, 15], [-7, 5, 8, 12], [-5, 7, 11, 14]];
 const BELLS: number[][] = [[24, 27, 31, 36], [24, 27, 32, 36], [24, 29, 32, 36], [23, 26, 31, 35]];
+
+/** The Calliope's own tune: a lopsided waltz, in steps above the chord's root. -1 is a rest. */
+const TUNE = [24, -1, 27, 31, -1, 30, 27, -1, 24, 23, -1, 26, 29, -1, 32, 31, 30, -1, 27, -1, 26, 24, -1, -1];
 
 export function createSound(kit: Kit): Sound {
   const { ctx, out } = kit.audio;
@@ -215,6 +223,17 @@ export function createSound(kit: Kit): Sound {
           const n = note(list[Math.floor(Math.random() * list.length)]);
           tone('triangle', n, n, beatAt, 1.6, 0.03 + state.power * 0.02, 0.9);
         }
+        if (state.push > 0.05) {
+          tone('sine', strong ? 96 : 150, strong ? 40 : 70, beatAt, strong ? 0.26 : 0.12, (strong ? 0.4 : 0.16) * state.push, 0.15);
+          if (beat % 2 === 1) hush('highpass', 5200, 7000, beatAt, 0.05, 0.09 * state.push, 0.1, 0.003);
+          if (beat % 8 === 0) tone('sawtooth', note(CHORDS[chord][2]), note(CHORDS[chord][2]), beatAt, 0.7, 0.05 * state.push, 0.5, 0.03);
+        }
+        if (state.organ > 0.02) {
+          const step = TUNE[beat % TUNE.length];
+          if (step >= 0) for (const [up, share] of [[0, 1], [12, 0.4], [19, 0.16]]) tone('sine', note(step + up) * 1.004, note(step + up), beatAt, 0.21, 0.085 * share * state.organ, 0.5, 0.018);
+          if (beat % 6 === 0) tone('triangle', note(CHORDS[chord][0] + 12), note(CHORDS[chord][0] + 12), beatAt, 0.22, 0.12 * state.organ, 0.3, 0.01);
+          else if (beat % 2 === 0) for (const n of [CHORDS[chord][1], CHORDS[chord][3]]) tone('square', note(n + 12), note(n + 12), beatAt, 0.1, 0.02 * state.organ, 0.3, 0.01);
+        }
         beat += 1;
         beatAt += 0.225;
       }
@@ -289,6 +308,52 @@ export function createSound(kit: Kit): Sound {
         tone('sawtooth', 100, 100, now + 0.08, 0.7, 0.09, 0.4, 0.02);
         tone('triangle', note(24), note(24), now + 0.12, 0.9, 0.1, 0.9);
         tone('triangle', note(31), note(31), now + 0.24, 1.1, 0.1, 0.9);
+      } else if (name === 'pulse') {
+        tone('sine', 190, 34, now, 0.7, 0.75, 0.4, 0.004);
+        tone('sawtooth', 1500, 90, now, 0.4, 0.11, 0.6, 0.004);
+        hush('bandpass', 4200, 300, now, 0.6, 0.5, 0.5, 0.004);
+      } else if (name === 'zap') {
+        for (let i = 0; i < 5; i += 1) tone('square', 120 + Math.random() * 500, 70, now + i * 0.045, 0.06, 0.13, 0.4, 0.002);
+        tone('sawtooth', 80, 420, now, 0.5, 0.14, 0.3, 0.02);
+      } else if (name === 'skim') {
+        hush('bandpass', 900, 4200, now, 0.2, 0.2, 0.3, 0.05, 2);
+        tone('triangle', note(31), note(31), now, 0.3, 0.09, 0.8, 0.004);
+        tone('triangle', note(36), note(36), now + 0.07, 0.4, 0.09, 0.9, 0.004);
+      } else if (name === 'clang') {
+        for (const [f, l] of [[523, 0.9], [811, 0.7], [1274, 0.5], [1933, 0.3]]) tone('triangle', f, f * 0.99, now, l, 0.15, 0.6, 0.002);
+        hush('highpass', 2500, 1800, now, 0.06, 0.45, 0.2, 0.002);
+      } else if (name === 'chute') {
+        hush('lowpass', 240, 1100, now, 0.3, 0.36, 0.4, 0.06);
+        tone('triangle', note(26), note(19), now, 0.7, 0.07, 0.6, 0.04);
+      } else if (name === 'whirr') {
+        tone('sawtooth', 190, 560, now, 0.6, 0.1, 0.4, 0.05);
+        tone('square', 1240, 1240, now, 0.1, 0.06, 0.4);
+        tone('square', 1240, 1240, now + 0.17, 0.1, 0.06, 0.4);
+      } else if (name === 'swoop') {
+        tone('sawtooth', 780, 170, now, 1.1, 0.13, 0.4, 0.06);
+        hush('bandpass', 2600, 500, now, 1.1, 0.34, 0.3, 0.15);
+      } else if (name === 'crash') {
+        hush('lowpass', 3000, 200, now, 0.5, 0.7, 0.4, 0.002);
+        for (let i = 0; i < 6; i += 1) tone('triangle', 400 + Math.random() * 1400, 200, now + i * 0.06, 0.24, 0.07, 0.5, 0.002);
+        tone('sine', 120, 36, now, 0.5, 0.5, 0.3);
+      } else if (name === 'steam') {
+        hush('highpass', 1800, 3400, now, 1.5, 0.34, 0.4, 0.08);
+        tone('sine', note(31), note(36), now, 0.9, 0.12, 0.7, 0.1);
+        tone('sine', note(31) * 1.03, note(36) * 1.03, now, 0.9, 0.09, 0.7, 0.1);
+      } else if (name === 'boiler') {
+        tone('sine', 130, 28, now, 0.9, 0.85, 0.5, 0.003);
+        hush('lowpass', 4200, 140, now, 1, 0.85, 0.6, 0.003);
+        tone('triangle', 700, 180, now, 0.7, 0.16, 0.6, 0.003);
+      } else if (name === 'topple') {
+        for (let i = 0; i < 14; i += 1) tone('sine', note(36 - i * 1.7), note(34 - i * 2), now + i * 0.15, 0.4, 0.1, 0.6, 0.02);
+        for (let i = 0; i < 6; i += 1) hush('lowpass', 1700, 90, now + i * 0.42 + Math.random() * 0.1, 1.1, 0.65, 0.6, 0.004);
+        tone('sine', 64, 24, now, 3.2, 0.7, 0.4, 0.1);
+      } else if (name === 'surge') {
+        tone('sawtooth', note(0), note(12), now, 1.4, 0.13, 0.5, 0.3);
+        for (const n of [12, 13, 19]) tone('sawtooth', note(n), note(n), now + 0.15, 0.9, 0.06, 0.8, 0.02);
+        tone('sine', 90, 36, now, 0.6, 0.6, 0.3);
+      } else if (name === 'break') {
+        tone('triangle', note(31), note(19), now, 0.4, 0.08, 0.5);
       } else if (name === 'warn') {
         tone('triangle', note(19), note(18), now, 0.5, 0.12, 0.6);
         tone('triangle', note(19), note(18), now + 0.3, 0.5, 0.12, 0.6);

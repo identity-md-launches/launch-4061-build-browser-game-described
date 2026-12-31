@@ -6,14 +6,14 @@
 // The rules of a run are in run.ts and the movement in player.ts. The city is
 // laid out in city.ts and lit in surfaces.ts; sky.ts has the weather, the gas
 // and the signal. The goons, balloons, batarangs and machines have a file each,
-// as do the hero, the sound, the textures and what is drawn over the view.
+// as do the whirligigs, the Calliope, the charge (nerve.ts), the pulse, the hero, the sound, the textures and what is drawn over the view.
 import type { GameDefinition } from '../platform/kit/types';
 import { createRun } from './run';
 
 export const gameDefinition: GameDefinition = {
   title: 'Gotham Blackout',
   tagline: 'Three generators. One signal. No light but yours.',
-  briefing: 'The Joker has cut the power and laughing gas is climbing the towers. Glide and grapple across the roofs, close the breakers and restart the generator in each of three districts, then reach the Bat-Signal. Do not touch his balloons, and do not fall.',
+  briefing: 'The Joker has cut the power and laughing gas is climbing the towers. In three districts, close the breakers, crank the generator and hold its roof until the lights come on. Then bring down the Calliope and reach the Bat-Signal. Pass his balloons close to build charge, but never touch one.',
   theme: { accent: '#ffd15c', ink: '#eef2fa', surface: '#0a0f1a' },
   actions: { primary: 'Strike', secondary: 'Grapple', jump: 'Jump', dash: 'Roll', use: 'Power' },
   options: [
