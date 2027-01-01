@@ -25,7 +25,7 @@ import { buildHero, type HeroMode } from './hero';
 import { buildLife } from './life';
 import { buildMachines, type Breaker, type Machines } from './machines';
 import { Nerve, PULSE_COST } from './nerve';
-import { clearOverlay, drawOverlay, type Marker, type OverlayState } from './overlay';
+import { clearOverlay, drawOverlay, NOTE_SECONDS, type Marker, type OverlayState } from './overlay';
 import { Particles } from './particles';
 import { clamp, turnTo } from './physics';
 import { Player, REACH, ROLL_WAIT, RUN, GLIDE, type PlayerEvents } from './player';
@@ -100,7 +100,7 @@ export function createRun(kit: Kit): Session {
   const city = buildCity(kit, scene);
   const machines = buildMachines(kit, scene, city);
   const sky = buildSky(kit, scene, city.uniforms, machines.lamp);
-  const particles = new Particles(kit.quality === 'low' ? 800 : 2400);
+  const particles = new Particles(2400);
   scene.add(particles.points);
   const goons = new Goons(kit, scene, city, particles);
   const balloons = new Balloons(kit, scene, city, particles);
@@ -166,7 +166,15 @@ export function createRun(kit: Kit): Session {
   let followed = false;
   let triumph = 0;
   let freeze = 0;
-  let note: { words: string; age: number } | null = null;
+  let note: OverlayState['note'] = null;
+  /** A run is being played. False on the title, and after one is left through the pause screen. */
+  let live = false;
+  /** He has landed on a roof other than the one he starts on. */
+  let crossed = false;
+  /** The device the opening lesson was last worded for, or '' once it is over. */
+  let opening: InputState['device'] | '' = '';
+  let primed = false;
+  let pulseDue = false;
   const blowAt = new THREE.Vector3();
   const skimmed = new Map<Balloon, number>();
   let riding = 0;
@@ -201,6 +209,16 @@ export function createRun(kit: Kit): Session {
   };
 
   const tell = (words: string) => { note = { words, age: 0 }; };
+
+  // The player can change the quality at any time, from the title or in the middle of a run.
+  let suited: Kit['quality'] | '' = '';
+  const suit = () => {
+    if (kit.quality === suited) return;
+    suited = kit.quality;
+    sky.suit(suited);
+    particles.limit(suited === 'low' ? 800 : 2400);
+  };
+  suit();
   /** A bold thing done: charge, chain, points and a word for it. */
   const bold = (words: string, charge: number, points: number) => {
     nerve.earn(charge);
@@ -333,7 +351,7 @@ export function createRun(kit: Kit): Session {
   /** The charge let go at once: everything near him with a wire or a wick in it stops. */
   const discharge = () => {
     const p = player.body.position;
-    if (!nerve.spend()) { sound.play('empty'); tell(`Charge ${Math.floor(nerve.charge * 100)}% of ${PULSE_COST * 100}%`); return; }
+    if (!nerve.spend()) { sound.play('empty'); tell(`Pulse needs ${PULSE_COST * 100}%, now ${Math.floor(nerve.charge * 100)}%`); return; }
     chest.set(p.x, p.y + 1.1, p.z);
     pulse.fire(chest);
     pulse.flash(chest, 0x7cc4ff, 260);
@@ -374,7 +392,15 @@ export function createRun(kit: Kit): Session {
       particles.burst(at.x, at.y + 0.4, at.z, 12, 5, 0.35, 0.12, 2.2, 1.7, 0.9, -9);
       if (vaulted) { sound.play('vault'); const p = player.body.position; particles.burst(p.x, p.y, p.z, 18, 5, 0.45, 0.3, 0.25, 0.32, 0.45); }
     },
-    missed() { sound.play('empty'); },
+    missed() {
+      sound.play('empty');
+      note = { words: 'No ledge in reach', age: 0.6, alone: true };
+      if (kit.reducedMotion) return;
+      // The line goes out a little way and drops.
+      camera.getWorldDirection(aimAt);
+      const from = hero.hand;
+      for (let i = 0; i < 14; i += 1) { const v = 5 + i * 1.1; particles.emit({ x: from.x, y: from.y, z: from.z, vx: aimAt.x * v, vy: aimAt.y * v + 1, vz: aimAt.z * v, life: 0.45, size: 0.11, r: 0.9, g: 1.1, b: 1.5, lift: -16, drag: 1.5 }); }
+    },
     rolled() { sound.play('gust'); const p = player.body.position; if (player.body.grounded) particles.burst(p.x, p.y + 0.15, p.z, 14, 4, 0.45, 0.4, 0.13, 0.16, 0.21); },
   };
 
@@ -454,6 +480,8 @@ export function createRun(kit: Kit): Session {
   };
 
   const breakersLeft = (district: number): number => machines.breakers.filter((b) => b.district === district && !b.thrown).length;
+  /** The district being restored: the first without power, or -1. Only its generator can be started. */
+  const dueNow = (): number => machines.generators.findIndex((g) => !g.running);
 
   const flip = (breaker: Breaker) => {
     breaker.thrown = true;
@@ -465,7 +493,9 @@ export function createRun(kit: Kit): Session {
     sound.play('switch');
     particles.burst(breaker.at.x, breaker.at.y + 1.6, breaker.at.z - 0.4, 26, 6, 0.6, 0.16, 1.2, 1.9, 2.6, -9);
     const left = breakersLeft(breaker.district);
-    news(left > 0 ? `Breaker closed. ${left} more in ${DISTRICTS[breaker.district]}.` : `The breakers are closed. Crank the generator in ${DISTRICTS[breaker.district]}.`, 4);
+    const here = DISTRICTS[breaker.district];
+    const due = dueNow();
+    news(left > 0 ? `Breaker closed. ${left} more in ${here}.` : breaker.district === due ? `The breakers are closed. Crank the generator in ${here}.` : `The breakers in ${here} are closed. Restore ${DISTRICTS[due]} first.`, 4);
   };
 
   /** The rotor has caught. Now it has to warm up, and everybody heard it. */
@@ -512,7 +542,7 @@ export function createRun(kit: Kit): Session {
       calliope.begin(hard);
       news('All three districts have light. The Calliope is coming down over the GCPD tower with the last of the gas. Get up there.', 7);
     } else {
-      const next = machines.generators.findIndex((m) => !m.running);
+      const next = dueNow();
       news(`${DISTRICTS[index]} has light, and its fans push the gas down. Next: ${DISTRICTS[next]}.`, 6);
     }
   };
@@ -561,6 +591,7 @@ export function createRun(kit: Kit): Session {
 
   // ---- everything that moves, played or not ---------------------------------
   const animate = (dt: number) => {
+    suit();
     const p = player.body.position;
     const v = player.body.velocity;
     const speed = Math.hypot(v.x, v.z);
@@ -573,7 +604,7 @@ export function createRun(kit: Kit): Session {
     hero.group.rotation.y = player.facing;
     hero.update(dt, { mode, run: player.motion === 'ground' ? clamp(speed / RUN, 0, 1) : 0, bank: player.bank, dive: player.dive, rising: v.y > 0, dash: player.rolling > 0, strike, hurt, time: clock });
     pulse.update(dt);
-    if (note) { note.age += dt; if (note.age > 1.7) note = null; }
+    if (note) { note.age += dt; if (note.age > NOTE_SECONDS) note = null; }
     if (player.hooked) hero.line(ledgeAt.set(player.hooked.x, player.hooked.y, player.hooked.z)); else hero.line(null);
     hero.shade(city.solids.floor(p.x, p.z, p.y + 0.3));
 
@@ -632,15 +663,17 @@ export function createRun(kit: Kit): Session {
 
   const soundscape = (dt: number) => {
     const p = player.body.position;
+    // Nothing is after him on the title or the end screen.
+    const quiet = over || !live;
     let danger = 0;
     for (const g of goons.list) if (goons.hunting(g)) danger = Math.max(danger, clamp(1.4 - g.body.position.distanceTo(p) / 34, 0, 1));
     for (const w of whirligigs.list) if (whirligigs.hunting(w)) danger = Math.max(danger, clamp(1.4 - w.at.distanceTo(p) / 40, 0, 0.8));
-    const organ = over || !calliope.flying ? 0 : (calliope.mind === 'vent' ? 0.12 : 1) * clamp(1.5 - calliope.at.distanceTo(p) / 90, 0.15, 1);
-    const push = over ? 0 : holding >= 0 ? 0.75 : calliope.flying ? 0.7 : 0;
+    const organ = quiet || !calliope.flying ? 0 : (calliope.mind === 'vent' ? 0.12 : 1) * clamp(1.5 - calliope.at.distanceTo(p) / 90, 0.15, 1);
+    const push = quiet ? 0 : holding >= 0 ? 0.75 : calliope.flying ? 0.7 : 0;
     let hum = 0;
     for (const g of machines.generators) if (g.running) hum = Math.max(hum, clamp(1 - Math.hypot(g.roof.x - p.x, g.roof.y - p.y, g.roof.z - p.z) / 24, 0, 1));
     const air = player.motion === 'ground' || over ? 0 : clamp(player.body.velocity.length() / 34, 0, 1);
-    sound.update(dt, { air, danger: over ? 0 : danger, power: lit / 3, gas: clamp(1 - (p.y - city.uniforms.gas.value) / 14, 0, 1), hum, organ, push, health, woozy: Math.max(inGas, Math.min(1, dizzy)), stage: lit, over, won });
+    sound.update(dt, { air, danger: quiet ? 0 : danger, power: lit / 3, gas: clamp(1 - (p.y - city.uniforms.gas.value) / 14, 0, 1), hum, organ, push, health: live ? health : 1, woozy: Math.max(inGas, Math.min(1, dizzy)), stage: lit, over, won });
   };
 
   const results = () => [
@@ -662,19 +695,40 @@ export function createRun(kit: Kit): Session {
     kit.end({ won: false, title, reason, results: results() });
   };
 
+  /** The way off the first roof, from the first frame of play, in the words of whatever he is playing with. */
+  const openingLesson = () => {
+    opening = device;
+    kit.hud.say(`Aim at the gold ring and ${word('press G', 'tap Grapple', 'press the left trigger')} to cross`, 7);
+    lessonAt = 7.6;
+  };
+
   /** Each lesson comes up when the thing it is about does, one at a time. */
   const teach = (dt: number) => {
     lessonAt = Math.max(0, lessonAt - dt);
-    if (lessonAt > 0) return;
+    const ready = nerve.charge >= PULSE_COST;
+    if (ready && !primed) { pulseDue = true; sound.play('refill'); }
+    if (!ready) pulseDue = false;
+    primed = ready;
     const p = player.body.position;
-    if (time > 4 && teachOnce('line', `Aim at a ledge until the gold ring shows, then use the line: ${word('right mouse or G', 'Grapple', 'left trigger')}.`)) return;
-    if (time > 9 && teachOnce('glide', `Jump off a roof and hold ${word('Space', 'Jump', 'A')} to glide. Look down to dive, up to climb.`)) return;
+    if (!crossed && player.body.grounded && p.y > 3 && (Math.abs(p.x - start.x) > start.hw + 0.5 || Math.abs(p.z - start.z) > start.hd + 0.5)) {
+      // The first roof reached: the opening lesson is learned, and the next one takes its place.
+      crossed = true;
+      if (opening) { opening = ''; lessonAt = 0; }
+      teachOnce('glide', `Jump off a roof and hold ${word('Space', 'Jump', 'A')} to glide. Look down to dive, up to climb.`);
+    }
+    if (lessonAt > 0) return;
+    // Still on the first roof: say it again.
+    if (opening) { if (player.motion === 'ground') openingLesson(); return; }
+    if (pulseDue) {
+      pulseDue = false;
+      if (!teachOnce('pulse', `Pulse ready. ${word('E', 'Power', 'X')} dazes everyone near. Strike while cranking spends it to jump-start a generator.`, 6)) news('Pulse ready', 2);
+      return;
+    }
     if (player.motion === 'reel' && taught.has('glide') && teachOnce('vault', `Hold ${word('Space', 'Jump', 'A')} as the line pulls you in and you vault high over the ledge.`)) return;
     if (holding >= 0) return;
     const watcher = goons.within(p, 16);
     if (watcher && !goons.hunting(watcher) && teachOnce('unseen', `Stay out of the torchlight and a goon goes down in one blow: ${word('left mouse or F', 'Strike', 'right trigger')}. From afar it throws a batarang.`, 6.5)) return;
-    if (time > 24 && player.motion === 'glide' && teachOnce('skim', 'Glide close past balloons, or low over the gas, to fill your charge. Do not touch them.', 6)) return;
-    if (nerve.charge >= PULSE_COST && time > 32) teachOnce('pulse', `Your charge is ready. ${word('E', 'Power', 'X')} lets go a pulse that dazes everyone near, and Strike while cranking spends it to jump-start a generator.`, 7);
+    if (time > 24 && player.motion === 'glide' && teachOnce('skim', 'Glide close past balloons, or low over the gas, to charge your pulse. Do not touch them.', 6)) return;
   };
 
   /** Close passes: beside a balloon, and along the top of the gas. */
@@ -709,19 +763,32 @@ export function createRun(kit: Kit): Session {
   const grade = buildGrade();
   const sized = new THREE.Vector2();
   let sizedAs = '';
+  const samplesFor = (): number => (kit.quality === 'high' ? 4 : 2);
+  /**
+   * The targets and passes at the drawing buffer's own size. Not by the composer's setSize, which takes the
+   * size of the view and multiplies it by the pixel ratio it was made with: the kit changes that ratio as it runs.
+   */
+  const sizeTargets = (made: EffectComposer, width: number, height: number) => {
+    for (const target of [made.renderTarget1, made.renderTarget2]) {
+      if (target.samples !== samplesFor()) { target.samples = samplesFor(); target.dispose(); }
+      target.setSize(width, height);
+    }
+    for (const pass of made.passes) pass.setSize(width, height);
+  };
   const render = (renderer: THREE.WebGLRenderer) => {
+    suit();
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
     if (!composer) {
-      const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 });
+      const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: samplesFor() });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.5, 0.62, 0.9));
       composer.addPass(new OutputPass());
       composer.addPass(grade.pass);
     }
-    const key = `${sized.x}x${sized.y}`;
-    if (key !== sizedAs) { sizedAs = key; composer.setSize(sized.x, sized.y); }
+    const key = `${sized.x}x${sized.y}x${samplesFor()}`;
+    if (key !== sizedAs) { sizedAs = key; sizeTargets(composer, sized.x, sized.y); }
     grade.set(clock, Math.min(1, Math.max(inGas * 0.8, dizzy * 0.6)), hurt, lit / 3, kit.reducedMotion);
     composer.render();
   };
@@ -778,15 +845,17 @@ export function createRun(kit: Kit): Session {
       pitch = 0.12;
       time = 0; score = 0; progress = 0; health = 1; safe = 0; hurt = 0; dizzy = 0; strike = 0; strikeWait = 0; shake = 0;
       batarangsLeft = MAX_BATARANGS; refill = 0; lit = 0; drain = 0; inGas = 0; downed = 0; silent = 0; popped = 0;
-      over = false; won = false; cranking = false; working = false; alarmed = false; warned = false; lessonAt = 4.5;
+      over = false; won = false; cranking = false; working = false; alarmed = false; warned = false; lessonAt = 0;
+      live = true; crossed = false; opening = ''; primed = false; pulseDue = false;
       sound.crank(0);
       placeCamera(0, true);
-      kit.hud.say('Gotham is dark and the Joker is laughing. Close the two breakers in the Narrows, then crank the generator.', 5);
     },
 
     update(dt: number, input: InputState) {
       if (over) return;
       device = input.device;
+      // The first frame of play, or he has picked up something else to play with since.
+      if (time === 0 || (opening && opening !== device)) openingLesson();
       time += dt;
       // A heavy blow holds the moment for a few frames.
       if (freeze > 0) { freeze -= dt; dt *= 0.25; }
@@ -808,7 +877,8 @@ export function createRun(kit: Kit): Session {
       machines.generators.forEach((g, i) => {
         if (!g.running && Math.hypot(g.roof.x - p.x, g.roof.z - p.z) < CRANK_REACH && Math.abs(p.y - g.roof.y) < 2.6) near = i;
       });
-      const ready = near >= 0 && near !== holding && breakersLeft(near) === 0;
+      // One district at a time: while one generator warms up, or an earlier one is dark, no other will start.
+      const ready = near >= 0 && holding < 0 && near === dueNow() && breakersLeft(near) === 0;
       cranking = ready && input.held('use') && player.motion === 'ground' && player.rolling <= 0 && hurt < 0.5;
       if (near >= 0) {
         const g = machines.generators[near];
@@ -863,7 +933,7 @@ export function createRun(kit: Kit): Session {
         stepAt -= dt * Math.hypot(v.x, v.z);
         if (stepAt <= 0) { stepAt = 2.5; sound.play('step'); }
       }
-      if (triumph > 0) {
+      if (triumph > 0 && !kit.reducedMotion) {
         // Look up at what he has done.
         yaw += turnTo(yaw, -0.22) * Math.min(1, dt * 2.6);
         pitch += (-0.42 - pitch) * Math.min(1, dt * 2.6);
@@ -918,7 +988,7 @@ export function createRun(kit: Kit): Session {
       if (!warned && lit < 3 && p.y - gas.value < 5 && player.motion === 'ground') { warned = true; sound.play('warn'); news('The laughing gas is almost at your feet. Get higher.', 4); }
 
       // ---- how far, how well, and whether it is over
-      const next = machines.generators.findIndex((g) => !g.running);
+      const next = dueNow();
       targets.length = 0;
       // Over the gondola, clear of the boilers he has to aim at.
       bossMarker.at.copy(calliope.at).setY(calliope.at.y + 9);
@@ -963,7 +1033,8 @@ export function createRun(kit: Kit): Session {
             : toClose > 0 ? `${DISTRICTS[next]}: close ${toClose} breaker${toClose > 1 ? 's' : ''}` : `${DISTRICTS[next]}: crank the generator`);
       hud.meter('health', 'Health', health);
       hud.meter('gas', 'Gas', clamp(1 - (p.y - gas.value) / 30, 0, 1));
-      hud.meter('charge', nerve.charge >= PULSE_COST ? 'Charge: ready' : 'Charge', nerve.charge);
+      // The kit keeps the label it is first given, so this one says where the bar has to reach.
+      hud.meter('charge', `Pulse at ${PULSE_COST * 100}%`, nerve.charge);
       hud.counter('batarangs', 'Batarangs', String(batarangsLeft));
       hud.counter('lit', 'Districts lit', `${lit}/3`);
       hud.counter('score', 'Score', String(score));
@@ -976,9 +1047,10 @@ export function createRun(kit: Kit): Session {
         note, chain: nerve.chain, fuse: nerve.fuse, blow: hurt > 0 ? blowAt : null,
         eyes: watchers(p),
         dial: lever ? { at: shown.copy(lever.at).setY(lever.at.y + 2.4).clone(), charge: lever.charge, words: word('Hold E to close the breaker', 'Hold Power', 'Hold X to close the breaker') }
-          : near < 0 ? null
+          : near < 0 || machines.generators[near].running ? null
             : near === holding ? { at: markers[near].at, charge: warm, words: 'Warming up. Keep them off it' }
             : ready ? { at: markers[near].at, charge: machines.generators[near].charge, words: cranking && nerve.charge >= PULSE_COST ? word('Click or F: jump-start', 'Strike: jump-start', 'Right trigger: jump-start') : word('Hold E to crank', 'Hold Power', 'Hold X to crank') }
+            : near !== next ? { at: markers[near].at, charge: 0, words: `Restore ${DISTRICTS[next]} first` }
               : { at: markers[near].at, charge: 0, words: `Close ${breakersLeft(near)} breaker${breakersLeft(near) > 1 ? 's' : ''} first` },
         health, hurt, gas: inGas, time: clock, calm: kit.reducedMotion, graded: kit.quality !== 'low',
       };
@@ -997,8 +1069,17 @@ export function createRun(kit: Kit): Session {
       clock += dt;
       cranking = false;
       working = false;
-      yaw += dt * 0.06;
-      pitch += (0.1 - pitch) * Math.min(1, dt);
+      if (live) {
+        live = false;
+        sound.crank(0);
+        // Left through the pause screen: nothing of that run goes on behind the title.
+        if (!over) {
+          holding = -1; warm = 0; inGas = 0; dizzy = 0; hurt = 0;
+          for (const g of machines.generators) if (!g.running) g.charge = 0;
+          calliope.reset();
+        }
+      }
+      if (!kit.reducedMotion) { yaw += dt * 0.06; pitch += (0.1 - pitch) * Math.min(1, dt); }
       player.aim = null;
       if (!player.body.grounded && !(over && player.body.position.y < 3)) {
         player.motion = 'air';
@@ -1008,7 +1089,8 @@ export function createRun(kit: Kit): Session {
         city.solids.move(player.body, dt);
         if (player.body.position.y < 0) { player.body.position.y = 0; player.body.grounded = true; }
       } else { player.motion = 'ground'; player.body.velocity.set(0, 0, 0); }
-      placeCamera(dt, false);
+      // With less motion asked for, a lost run cuts to the city instead of climbing to it.
+      placeCamera(dt, kit.reducedMotion);
       const nobody: Prey = { position: scratch.set(0, -200, 0).clone(), velocity: player.body.velocity, grounded: true };
       goons.update(dt, clock, nobody, 1, 0, goonEvents);
       calliope.update(dt, clock, nobody, calliopeEvents);

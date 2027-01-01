@@ -21,6 +21,8 @@ export interface Sky {
   flash: number;
   /** Rockets over the city for this many seconds: the end of the night. */
   party: number;
+  /** Takes up the player's quality setting: the moon's shadow map, the gas sheets and the rain. */
+  suit(quality: Kit['quality']): void;
 }
 
 export const FOG_COLOR = 0x0b1322;
@@ -67,8 +69,6 @@ export function buildSky(kit: Kit, scene: THREE.Scene, city: CityUniforms, lamp:
 
   const moon = new THREE.DirectionalLight(0xa9c2ff, 2.7);
   moon.castShadow = true;
-  const mapSize = kit.quality === 'high' ? 2048 : 1024;
-  moon.shadow.mapSize.set(mapSize, mapSize);
   moon.shadow.camera.left = -52;
   moon.shadow.camera.right = 52;
   moon.shadow.camera.top = 52;
@@ -83,7 +83,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene, city: CityUniforms, lamp:
 
   // The gas: slow sheets, the upper one thin.
   const gasUniforms = { uTime: city.time, uCentre: { value: new THREE.Vector2() } };
-  const sheets = (kit.quality === 'high' ? [0, 1, 2] : [0, 2]).map((k) => {
+  const sheets = [0, 1, 2].map((k) => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       uniforms: { ...gasUniforms, uThin: { value: k * 0.16 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       vertexShader: 'varying vec2 vAt; varying float vFar; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = w.xz; vec4 m = viewMatrix * w; vFar = length(m.xyz); gl_Position = projectionMatrix * m; }',
@@ -106,7 +106,7 @@ export function buildSky(kit: Kit, scene: THREE.Scene, city: CityUniforms, lamp:
   });
 
   // Rain: short lines that fall and wrap round the camera.
-  const drops = kit.quality === 'low' ? 500 : 1500;
+  const drops = 1500;
   const at = new Float32Array(drops * 6);
   const end = new Float32Array(drops * 2);
   for (let i = 0; i < drops; i += 1) {
@@ -217,7 +217,23 @@ export function buildSky(kit: Kit, scene: THREE.Scene, city: CityUniforms, lamp:
   let shown = 0;
   let boltFor = 0;
   let strike = 14;
+  const suit = (quality: Kit['quality']) => {
+    const size = quality === 'high' ? 2048 : 1024;
+    if (moon.shadow.mapSize.x !== size) {
+      moon.shadow.mapSize.set(size, size);
+      // The old map goes, and the renderer makes one of the new size.
+      moon.shadow.dispose();
+      moon.shadow.map = null;
+    }
+    // The kit draws no shadows at low: without this, surfaces would keep the last ones drawn.
+    moon.castShadow = quality !== 'low';
+    sheets[2].visible = quality === 'high';
+    rainGeometry.setDrawRange(0, (quality === 'low' ? 500 : drops) * 2);
+  };
+  suit(kit.quality);
+
   const sky: Sky = {
+    suit,
     moon,
     signal: 0,
     flash: 0,

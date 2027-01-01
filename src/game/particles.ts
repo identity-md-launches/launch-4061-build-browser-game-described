@@ -41,6 +41,8 @@ export interface Spark {
 export class Particles {
   readonly points: THREE.Points;
   private capacity: number;
+  /** How many may be alive at once: the whole pool, or less at low quality. */
+  private most: number;
   private count = 0;
   private data: Float32Array; // x y z vx vy vz life maxLife size r g b lift drag
   private positions: Float32Array;
@@ -53,6 +55,7 @@ export class Particles {
 
   constructor(capacity: number) {
     this.capacity = capacity;
+    this.most = capacity;
     this.data = new Float32Array(capacity * Particles.STRIDE);
     this.positions = new Float32Array(capacity * 3);
     this.colors = new Float32Array(capacity * 4);
@@ -74,8 +77,15 @@ export class Particles {
     this.geometry.setDrawRange(0, 0);
   }
 
+  /** Changes how many may be alive at once. Any beyond it go out. */
+  limit(most: number): void {
+    this.most = Math.min(this.capacity, Math.max(0, most));
+    this.count = Math.min(this.count, this.most);
+    this.geometry.setDrawRange(0, this.count);
+  }
+
   emit(s: Spark): void {
-    if (this.count >= this.capacity) return;
+    if (this.count >= this.most) return;
     const o = this.count * Particles.STRIDE;
     const d = this.data;
     d[o] = s.x; d[o + 1] = s.y; d[o + 2] = s.z;

@@ -24,8 +24,8 @@ export interface OverlayState {
   eyes: Array<{ at: THREE.Vector3; sure: number; hunting: boolean }>;
   /** A machine within reach: how far along it is and what to press. */
   dial: { at: THREE.Vector3; charge: number; words: string } | null;
-  /** A word for what was just done, and how long ago. */
-  note: { words: string; age: number } | null;
+  /** A word for what was just done, and how long ago. alone: it did not add to the chain, so the chain is not shown with it. */
+  note: { words: string; age: number; alone?: boolean } | null;
   /** The chain, and the share of its time that is left. */
   chain: number;
   fuse: number;
@@ -39,6 +39,16 @@ export interface OverlayState {
   /** The picture already has its dark corners from grade.ts. */
   graded: boolean;
 }
+
+/** How long a note stays up. */
+export const NOTE_SECONDS = 1.7;
+/** Half the height of the plate behind words. */
+const PLATE = 11;
+/** How far in from the edge of the clear area the middle of the ledge ring stays: its own 16, and 15 to spare. */
+const RING_IN = 31;
+/** Steps away from its true place a marker tries, to stand clear of the others. */
+const STEP = 7;
+const TRIES = 17;
 
 const FONT = '600 13px system-ui, -apple-system, Segoe UI, sans-serif';
 const GOLD = '#ffd15c';
@@ -64,17 +74,53 @@ export function clearOverlay(canvas: HTMLCanvasElement): void {
   if (pen) pen.clearRect(0, 0, canvas.width, canvas.height);
 }
 
-function label(pen: CanvasRenderingContext2D, words: string, x: number, y: number, box: Box, color = INK): void {
+/** The plate behind some words centred on a point, moved in from the edges of the box. */
+function plate(pen: CanvasRenderingContext2D, words: string, x: number, y: number, box: Box): Box {
+  pen.font = FONT;
+  const half = pen.measureText(words).width / 2 + 7;
+  const cx = Math.max(box.l + half, Math.min(box.r - half, x));
+  const cy = Math.max(box.t + PLATE, Math.min(box.b - PLATE, y));
+  return { l: cx - half, t: cy - PLATE, r: cx + half, b: cy + PLATE };
+}
+
+function write(pen: CanvasRenderingContext2D, words: string, at: Box, color = INK): void {
   pen.font = FONT;
   pen.textAlign = 'center';
   pen.textBaseline = 'middle';
-  const half = pen.measureText(words).width / 2 + 7;
-  const cx = Math.max(box.l + half, Math.min(box.r - half, x));
-  const cy = Math.max(box.t + 11, Math.min(box.b - 11, y));
   pen.fillStyle = 'rgba(6, 10, 18, 0.72)';
-  pen.fillRect(cx - half, cy - 11, half * 2, 22);
+  pen.fillRect(at.l, at.t, at.r - at.l, at.b - at.t);
   pen.fillStyle = color;
-  pen.fillText(words, cx, cy + 0.5);
+  pen.fillText(words, (at.l + at.r) / 2, (at.t + at.b) / 2 + 0.5);
+}
+
+const around = (x: number, y: number, reach: number): Box => ({ l: x - reach, t: y - reach, r: x + reach, b: y + reach });
+const within = (a: Box, room: Box): boolean => a.l >= room.l && a.r <= room.r && a.t >= room.t && a.b <= room.b;
+/** Whether a box comes within a few pixels of any in the list. */
+const meets = (a: Box, list: Box[], apart = 3): boolean => list.some((b) => a.l < b.r + apart && a.r > b.l - apart && a.t < b.b + apart && a.b > b.t - apart);
+
+/** Where a point is drawn so that it stays this far in from the edges, or in the middle if there is no room for that. */
+function holdIn(spot: Spot, room: Box, inset: number): { x: number; y: number; moved: boolean } {
+  const cx = (room.l + room.r) / 2;
+  const cy = (room.t + room.b) / 2;
+  const x = Math.max(Math.min(room.l + inset, cx), Math.min(Math.max(room.r - inset, cx), spot.x));
+  const y = Math.max(Math.min(room.t + inset, cy), Math.min(Math.max(room.b - inset, cy), spot.y));
+  return { x, y, moved: Math.abs(x - spot.x) > 0.5 || Math.abs(y - spot.y) > 0.5 };
+}
+
+/** Two chevrons at the edge of the clear area: what is aimed at is that way. */
+function edgeCue(pen: CanvasRenderingContext2D, x: number, y: number, angle: number, color: string): void {
+  pen.save();
+  pen.translate(x, y);
+  pen.rotate(angle);
+  pen.beginPath();
+  for (const back of [-7, 2]) { pen.moveTo(back, -9); pen.lineTo(back + 8, 0); pen.lineTo(back, 9); }
+  pen.lineWidth = 7;
+  pen.strokeStyle = 'rgba(6, 10, 18, 0.75)';
+  pen.stroke();
+  pen.lineWidth = 3;
+  pen.strokeStyle = color;
+  pen.stroke();
+  pen.restore();
 }
 
 export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: OverlayState): void {
@@ -146,17 +192,33 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   const field: Box = { l: box.l + 24, r: box.r - 24, t: (inRow ? box.t : line + 22) + 14, b: box.b - 16 };
   if (field.r - field.l < 40 || field.b - field.t < 30) { pen.restore(); return; }
 
-  let crowded = false;
-  const taken: Array<{ x: number; y: number }> = [];
+  // Everything that has to stay readable keeps to this: the clear area, under the compass.
+  const zone: Box = { l: box.l, t: field.t - 14, r: box.r, b: box.b };
+  /** What is already drawn, or is about to be: nothing is put on top of it. */
+  const taken: Box[] = [];
+  // The dial of the machine he is at comes first.
+  let dial: { x: number; y: number; words: Box } | null = null;
+  if (s.dial) {
+    const spot = project(s.dial.at, s.camera, w, h);
+    const x = Math.max(field.l + 10, Math.min(field.r - 10, spot.ahead ? spot.x : (field.l + field.r) / 2));
+    const y = Math.max(field.t + 24, Math.min(field.b - 56, spot.y));
+    dial = { x, y, words: plate(pen, s.dial.words, x, y + 44, box) };
+    taken.push(around(x, y, 28), dial.words);
+  }
   // Where the aiming marks are about to be drawn, so that no distance is written under one.
-  const aims: Spot[] = [];
-  for (const at of [s.ledge, s.mark]) if (at) { const spot = project(at, s.camera, w, h); if (spot.ahead) aims.push(spot); }
+  const ring = s.ledge ? project(s.ledge, s.camera, w, h) : null;
+  const ringAt = ring && ring.ahead ? holdIn(ring, zone, RING_IN) : null;
+  const target = s.mark ? project(s.mark, s.camera, w, h) : null;
+  const targetAt = target && target.ahead ? holdIn(target, zone, 18) : null;
+  const aims: Box[] = [];
+  for (const at of [ringAt, targetAt]) if (at) aims.push(around(at.x, at.y, 17));
   const noteX = (box.l + box.r) / 2;
   const noteY = field.t + 12;
   // ---- places to reach -----------------------------------------------------
-  for (const marker of s.markers) {
-    const away = marker.at.distanceTo(s.from);
-    if (away < 7) continue;
+  const places = s.markers.map((marker, i) => ({ marker, i, away: marker.at.distanceTo(s.from) })).filter((p) => p.away >= 7);
+  // The nearest has first call on the room. Two as good as level keep their order, so they do not trade places as he walks.
+  places.sort((a, b) => (Math.abs(a.away - b.away) < 3 ? a.i - b.i : a.away - b.away));
+  for (const { marker, away } of places) {
     const spot = project(marker.at, s.camera, w, h);
     let { x, y } = spot;
     const inside = spot.ahead && x > field.l && x < field.r && y > field.t && y < field.b;
@@ -169,14 +231,33 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       x = cx + Math.cos(angle) * scale;
       y = cy + Math.sin(angle) * scale;
     }
-    // Two in nearly the same direction stand one above the other, never on top of each other.
-    for (let turn = 0; turn < taken.length; turn += 1) {
-      const other = taken.find((o) => Math.abs(o.x - x) < 52 && Math.abs(o.y - y) < 54);
-      if (!other) break;
-      y = other.y + 54 < field.b ? other.y + 54 : other.y - 54;
+    // The whole of it is placed at once, the ring with its distance: as near its true place as leaves it clear
+    // of what is there already. Only when no such place is left is it drawn without its distance.
+    const words = `${Math.round(away)} m`;
+    const reach = inside ? 16 : 24;
+    let put: { x: number; y: number; icon: Box; words: Box | null } | null = null;
+    for (const worded of [true, false]) {
+      for (let step = 0; step < TRIES * 4 && !put; step += 1) {
+        const off = Math.ceil(step / 4) * STEP * (step % 2 === 0 ? 1 : -1);
+        const upright = step % 4 < 2;
+        const px = Math.max(zone.l + reach, Math.min(zone.r - reach, x + (upright ? 0 : off)));
+        const py = Math.max(zone.t + reach, Math.min(zone.b - reach, y + (upright ? off : 0)));
+        const icon = around(px, py, reach);
+        if (!within(icon, zone) || meets(icon, taken)) continue;
+        if (!worded) { put = { x: px, y: py, icon, words: null }; break; }
+        for (const side of [30, -30]) {
+          const under = plate(pen, words, px, py + side, zone);
+          if (Math.abs((under.t + under.b) / 2 - py - side) > 1 || meets(under, taken) || meets(under, aims, 0)) continue;
+          put = { x: px, y: py, icon, words: under };
+          break;
+        }
+      }
+      if (put) break;
     }
-    taken.push({ x, y });
-    if (Math.abs(x - noteX) < 130 && Math.abs(y - noteY) < 58) crowded = true;
+    if (!put) continue;
+    ({ x, y } = put);
+    taken.push(put.icon);
+    if (put.words) taken.push(put.words);
     pen.save();
     pen.translate(x, y);
     pen.fillStyle = 'rgba(6, 10, 18, 0.72)';
@@ -208,18 +289,24 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       pen.fill();
     }
     pen.restore();
-    const covered = aims.some((a) => Math.abs(a.x - x) < 44 && Math.abs(a.y - y - 28) < 26) && y - 40 > field.t;
-    label(pen, `${Math.round(away)} m`, x, y + (covered || y > field.b - 30 ? -28 : 28), box);
+    if (put.words) write(pen, words, put.words);
   }
 
   // ---- what was just done, and the chain it added to --------------------------
-  if (!crowded) {
-    const fading = s.note ? Math.max(0, Math.min(1, (1.7 - s.note.age) * 3)) : 0;
-    const words = s.note && fading > 0 ? (s.chain > 1 ? `${s.note.words}  x${s.chain}` : s.note.words) : s.chain > 1 ? `Chain x${s.chain}` : '';
+  {
+    const fading = s.note ? Math.max(0, Math.min(1, (NOTE_SECONDS - s.note.age) * 3)) : 0;
+    const chained = s.chain > 1 && !(s.note && fading > 0 && s.note.alone);
+    const words = s.note && fading > 0 ? (chained ? `${s.note.words}  x${s.chain}` : s.note.words) : chained ? `Chain x${s.chain}` : '';
     if (words) {
-      pen.globalAlpha = s.note && s.chain <= 1 ? fading : 1;
-      label(pen, words, noteX, noteY, box, SPARK);
-      if (s.chain > 1) { pen.fillStyle = SPARK; pen.fillRect(noteX - 30, noteY + 13, 60 * s.fuse, 3); }
+      // Near the top of the view, and lower when a marker stands there.
+      let at = plate(pen, words, noteX, noteY, box);
+      for (let down = 0; down < 12; down += 1) {
+        const lower = plate(pen, words, noteX, noteY + down * 10, zone);
+        if (!meets({ ...lower, b: lower.b + 5 }, taken) && !meets(lower, aims)) { at = lower; break; }
+      }
+      pen.globalAlpha = chained ? 1 : fading;
+      write(pen, words, at, SPARK);
+      if (chained) { pen.fillStyle = SPARK; pen.fillRect(noteX - 30, at.b + 2, 60 * s.fuse, 3); }
       pen.globalAlpha = 1;
     }
   }
@@ -250,44 +337,43 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   }
 
   // ---- aim -----------------------------------------------------------------
-  if (s.mark) {
-    const spot = project(s.mark, s.camera, w, h);
-    if (spot.ahead) {
+  if (target && targetAt) {
+    if (targetAt.moved) edgeCue(pen, targetAt.x, targetAt.y, Math.atan2(target.y - targetAt.y, target.x - targetAt.x), SPARK);
+    else {
       pen.strokeStyle = SPARK;
       pen.lineWidth = 2;
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         pen.beginPath();
-        pen.moveTo(spot.x + sx * 15, spot.y + sy * 8);
-        pen.lineTo(spot.x + sx * 15, spot.y + sy * 15);
-        pen.lineTo(spot.x + sx * 8, spot.y + sy * 15);
+        pen.moveTo(target.x + sx * 15, target.y + sy * 8);
+        pen.lineTo(target.x + sx * 15, target.y + sy * 15);
+        pen.lineTo(target.x + sx * 8, target.y + sy * 15);
         pen.stroke();
       }
     }
   }
-  if (s.ledge) {
-    const spot = project(s.ledge, s.camera, w, h);
-    if (spot.ahead) {
+  if (ring && ringAt) {
+    // The ring is whole or it is not drawn: a ledge past the edge gets an arrow to it instead.
+    if (ringAt.moved) edgeCue(pen, ringAt.x, ringAt.y, Math.atan2(ring.y - ringAt.y, ring.x - ringAt.x), GOLD);
+    else {
       const r = s.calm ? 12 : 12 + Math.sin(s.time * 6) * 1.5;
       pen.lineWidth = 5;
       pen.strokeStyle = 'rgba(6, 10, 18, 0.6)';
       pen.beginPath();
-      pen.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+      pen.arc(ring.x, ring.y, r, 0, Math.PI * 2);
       pen.stroke();
       pen.lineWidth = 2.5;
       pen.strokeStyle = GOLD;
       pen.stroke();
       pen.fillStyle = GOLD;
       pen.beginPath();
-      pen.arc(spot.x, spot.y, 3, 0, Math.PI * 2);
+      pen.arc(ring.x, ring.y, 3, 0, Math.PI * 2);
       pen.fill();
     }
   }
 
   // ---- the generator within reach ------------------------------------------
-  if (s.dial) {
-    const spot = project(s.dial.at, s.camera, w, h);
-    const x = Math.max(field.l + 10, Math.min(field.r - 10, spot.ahead ? spot.x : (field.l + field.r) / 2));
-    const y = Math.max(field.t + 24, Math.min(field.b - 56, spot.y));
+  if (s.dial && dial) {
+    const { x, y } = dial;
     pen.lineWidth = 7;
     pen.strokeStyle = 'rgba(6, 10, 18, 0.75)';
     pen.beginPath();
@@ -297,7 +383,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
     pen.beginPath();
     pen.arc(x, y, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, s.dial.charge));
     pen.stroke();
-    label(pen, s.dial.words, x, y + 44, box);
+    write(pen, s.dial.words, dial.words);
   }
   pen.restore();
 }

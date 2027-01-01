@@ -15,7 +15,7 @@ import { createRun } from './run';
 export const gameDefinition: GameDefinition = {
   title: 'Gotham Blackout',
   tagline: 'Three generators. One signal. No light but yours.',
-  briefing: 'The Joker has cut the power, and his laughing gas is climbing the towers. In each of three districts close the breakers, crank the generator and hold its roof until the lights come on. Then bring down his airship, the Calliope, and reach the Bat-Signal.',
+  briefing: "Glide and grapple across Gotham as the Joker's gas rises. Close the breakers and defend three generators until the lights come on. Bring down the Calliope and reach the Bat-Signal.",
   theme: { accent: '#ffd15c', ink: '#eef2fa', surface: '#0a0f1a' },
   actions: { primary: 'Strike', secondary: 'Grapple', jump: 'Jump', dash: 'Roll', use: 'Power' },
   options: [

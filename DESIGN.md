@@ -31,6 +31,9 @@ Mechanics, and how each leans on the others:
 - **Charge and chain** (`nerve.ts`). Close passes by balloons, riding the gas, blows nobody saw,
   dodged whirligigs and broken boilers fill the charge and raise a score chain, up to 5 times. One
   hit breaks the chain.
+- **One district at a time** (`dueNow`, `run.ts`). Breakers can be closed in any order, but only the first
+  district without power can have its generator started, and none can while another is warming up.
+  A later generator says which district to restore first.
 - **Pulse** (`pulse.ts`, half the charge, 14 m). Dazes goons so one blow drops them, lowers a
   doorman's door, fells whirligigs, bursts humbugs and balloons and hurts open boilers.
 - **Jump-start**. Strike while cranking spends the same half charge on 60% of the crank, so
@@ -129,6 +132,16 @@ All in `life.ts` unless named. None of it has to be avoided.
 | Roof lamp | One warm light, at the nearest lamp of a lit district |
 | Lightning, searchlights, rockets (`sky.ts`, `run.ts`) | A fork over the skyline; beams over lit districts; fireworks for a win |
 
+What each quality draws. A change in Settings applies at once, in the middle of a run too:
+
+| Quality | Moon shadow | Gas sheets | Rain | Particles | Post-processing |
+| --- | --- | --- | --- | --- | --- |
+| High | 2048 | 3 | 1500 drops | 2400 | 4 samples, bloom, grade |
+| Medium | 1024 | 2 | 1500 drops | 2400 | 2 samples, bloom, grade |
+| Low | none | 2 | 500 drops | 800 | none |
+
+Texture sizes and the number of roof details are chosen once, when the page loads.
+
 Rain splashes, breath, sparks and dust all share the one particle pool (`particles.ts`).
 
 ## Sound
@@ -156,15 +169,23 @@ and deco towers.
   organ pipes (the Calliope) or a bat (signal), and a distance. Hidden within 7 m.
 - **Dial** (`OverlayState.dial`): a 48 px ring that fills while a machine is worked, with the
   prompt under it. The words follow the device: "Hold E", "Hold Power" or "Hold X".
-- **Ledge ring and target brackets**: what Grapple and Strike will do if pressed now. A distance that
-  would fall under one is written above its marker instead.
-- **Stacked markers**: two places in nearly the same direction stand one above the other.
+- **Ledge ring and target brackets**: what Grapple and Strike will do if pressed now. The ring is always
+  whole. Its middle stays 31 px inside the clear area (`RING_IN`), which leaves 15 px round it.
+- **Edge cue** (`edgeCue`): two chevrons, gold for a ledge and blue for a target, where the ring or
+  brackets would be cut off. They point at what is past the edge.
+- **Placing markers** (`drawOverlay`): each marker takes room for its ring, arrow and 22 px distance plate
+  together, the nearest place first. One that would touch another moves in 7 px steps. If no spot holds
+  both, it is drawn without its distance. Distances also keep off the ring, the brackets and the dial.
 - **Note and chain** (`OverlayState.note`, `chain`, `fuse`): one line under the compass, with a bar
-  for the chain's time. It gives way when a marker is there.
+  for the chain's time. It moves down when a marker stands there. "No ledge in reach" uses it for
+  about a second after a grapple that has nothing to catch, without the chain.
 - **Hit arc** (`OverlayState.blow`): a red arc round the middle of the view.
-- **Kit readouts**: objective; Health, Gas and Charge meters (the label reads "Charge: ready" when a
-  pulse can be paid for); Batarangs, Districts lit and Score.
+- **Kit readouts**: objective; Health, Gas and Pulse meters (the kit keeps a meter's first label, so it
+  reads "Pulse at 50%"; "Pulse ready" is said, with a sound, when the bar gets there); Batarangs,
+  Districts lit and Score.
 - **Lessons** (`teachOnce`, `run.ts`): each shows once a run, when the thing it is about happens.
+  The first frame of play says how to cross on the gold ring, in the words of the device in use, and says
+  it again until he has reached another roof. Landing there brings the glide lesson.
 - **Suspicion bar** (`OverlayState.eyes`): an exclamation mark over a goon or whirligig that fills up.
 - **Powered surface** (`gassed(material, uniforms, grid, wet)`, `surfaces.ts`): wrap any lit material
   in this to give it the gas, and pass a district's `grid` to make its glow wait for power.
@@ -176,7 +197,10 @@ and deco towers.
 - Do place overlay drawing from `hudRoom(layout)`, inside `keepClear`.
 - Do put a plate behind any new words.
 - Do honour `kit.reducedMotion`: it stops camera shake and sway, lightning, the wider lens at
-  speed, grain and the sway of the picture in gas, and pulsing on the overlay.
+  speed, grain and the sway of the picture in gas, pulsing on the overlay, the slow turn of the camera on the title
+  and end screens, and the look up at the signal after a win. A lost run cuts to the city.
+- Do take up `kit.quality` while the game runs (`suit`, `run.ts` and `sky.ts`), not only in `setup`.
+- Do size anything drawn to a target in the drawing buffer's own pixels (`sizeTargets`, `run.ts`).
 - Don't use gold for decoration. The player reads it as "go here".
 - Don't add a permanent light for each object. One roving lamp (`machines.ts`), one roving
   torch (`goons.ts`), one roof lamp (`life.ts`) and one flash (`pulse.ts`) light whatever matters now.
@@ -184,6 +208,35 @@ and deco towers.
   progress follow from it.
 
 ## Validation record
+
+### Revision after review
+
+A reviewer's findings were each run against the accepted build and against this one: the protected kit and
+the game in Chromium, with the clock stepped by hand and drawing left out except where noted.
+
+| Check | Accepted build | This build |
+| --- | --- | --- |
+| Post-processing targets, 390 by 844 at twice the pixels | 1560 by 3376 | 780 by 1688, the size of the drawing buffer |
+| The same, 844 by 390 | 3376 by 1560 | 1688 by 780 |
+| Camera turn in 600 steps on the title, Reduce motion on | 34.3 degrees | 0 |
+| Camera turn on the win and for 300 steps after, Reduce motion on | not run | 0 and 0 |
+| High to Medium, then Low, in one visit | shadow stays 2048, 3 gas sheets | 1024 and 2 sheets, then no shadow. The old map is released |
+| Generator in Old Gotham before the Narrows | starts | refused: "Restore The Narrows first" |
+| First words of play, each input | the story | how to cross on the gold ring |
+| 1575 view directions in each of 5 layouts: times a distance lay over another or over a marker | 49 wide, 153 upright | 0 in every layout |
+| The same: grapple ring cut off | 51 wide, 119 to 181 upright | 0, with both distances always drawn |
+| Grapple with nothing in reach | no change on screen | "No ledge in reach" for 1.1 s |
+| Quit to title while holding a generator | its starter plays on | silent |
+| Whole run to the win with the player moved from job to job, Reduce motion off and on | not run | wins both times, progress never falls, no invalid number |
+
+In the sideways layouts only this build was swept. Real frames of this build were drawn and looked at, at
+half resolution, at 1280 by 720, 390 by 844 and 844 by 390, and after switching between all three
+qualities. The particle pool was filled to the top on its own: 2400, 800 at once after the change to Low, and 2400 again. The table below is from
+the earlier round, except the build, typecheck, export and design probe rows, which were run again.
+The scripted player's win rates were not measured again: movement and opponents did not change.
+
+One thing was left for the creator to decide. The description says to light three districts and reach the
+Bat-Signal. This game also asks for the Calliope to be brought down in between, as the briefing says.
 
 ### What was run
 
@@ -216,9 +269,9 @@ pictures.
 
 | Domain | Coverage | Findings |
 | --- | --- | --- |
-| Accessibility | Checked in the source and pictures | Fixed: new motion (grain, sway, lightning) follows reduced motion (`grade.ts:43`, `sky.ts:229`). Not run: screen reader, native zoom, a real phone |
-| Layout | Checked in pictures | Fixed: markers piled on each other at the screen's edge (`overlay.ts:174`); a label covering its own marker at the bottom, and a distance under the ledge ring (`overlay.ts:211`). Open: the kit's meters touch its Roll button on an upright phone |
-| Writing | Checked | Fixed: the briefing ran to four sentences and is now three (`index.ts:18`) |
+| Accessibility | Checked in the source and pictures | Fixed in the revision: camera turns under Reduce motion (`idle` in `run.ts`), a missed grapple that could only be heard (`missed` in `run.ts`). Fixed: new motion (grain, sway, lightning) follows reduced motion (`grade.ts:43`, `sky.ts:229`). Not run: screen reader, native zoom, a real phone |
+| Layout | Checked in pictures | Fixed in the revision: distances over each other and a grapple ring cut off on phones (`drawOverlay` in `overlay.ts`). Open: the kit's meters touch its Roll button on an upright phone |
+| Writing | Checked | Fixed in the revision: the briefing now opens with gliding and grappling, in 30 words instead of 45 (`index.ts:18`); the first words of play say how to cross |
 | Typography | Checked | No new size or face |
 | Colors | Partly checked | Gold on a lit cable means power has arrived, which bends the rule that gold is where to go. Contrast of words over the live view was not measured |
 | UI | Checked | Fixed: a balloon at the lens hid the player (`balloons.ts:144`); mirrored moonlight washed out the view (`surfaces.ts:92`) |
