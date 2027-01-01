@@ -31,7 +31,8 @@ export const FACADES: FacadeStyle[] = ['deco', 'brick', 'glass', 'stone'];
 /** One facade picture covers this many metres each way. */
 export const FACADE_METRES = 32;
 
-export interface FacadeTextures { map: THREE.Texture; glow: THREE.Texture; bump: THREE.Texture }
+/** rough is how dull each part is: stone and brick are, the panes are not. */
+export interface FacadeTextures { map: THREE.Texture; glow: THREE.Texture; bump: THREE.Texture; rough: THREE.Texture }
 
 interface FacadeSpec {
   columns: number; floors: number;
@@ -144,7 +145,20 @@ export function facadeTextures(kit: Kit, style: FacadeStyle): FacadeTextures {
     for (let f = 0; f < spec.floors; f += 1) pen.fillRect(0, f * bayH + bayH * 0.93, size, bayH * 0.06);
     each((x, y, w, h) => { pen.fillStyle = '#d0d0d0'; pen.fillRect(x - 4, y - 4, w + 8, h + 8); pen.fillStyle = '#1c1c1c'; pen.fillRect(x, y, w, h); });
   }, false);
-  return { map, glow, bump };
+  const dull: Record<FacadeStyle, string> = { deco: '#bcbcbc', brick: '#ececec', glass: '#787878', stone: '#d6d6d6' };
+  const rough = draw(kit, size / 2, size / 2, (pen) => {
+    pen.scale(0.5, 0.5);
+    const random = seeded(71);
+    pen.fillStyle = dull[style];
+    pen.fillRect(0, 0, size, size);
+    speckle(pen, size, size, 2500, 0.14, random, 5);
+    each((x, y, w, h) => {
+      const shade = Math.floor(52 + random() * 36);
+      pen.fillStyle = `rgb(${shade},${shade},${shade})`;
+      pen.fillRect(x, y, w, h);
+    });
+  }, false);
+  return { map, glow, bump, rough };
 }
 
 /** Roofing felt: tar, patches, seams and gravel. The same drawing serves as its own relief. */
@@ -303,6 +317,34 @@ export function glowTexture(kit: Kit): THREE.Texture {
     fall(light, 1, 3.6);
     pen.fillStyle = light;
     pen.fillRect(0, 0, 128, 128);
+  }, true, false);
+}
+
+/** A soft square of shade, for the dark there is round the foot of anything that stands on a roof. */
+export function shadeTexture(kit: Kit): THREE.Texture {
+  return draw(kit, 64, 64, (pen) => {
+    for (let i = 0; i < 16; i += 1) {
+      pen.fillStyle = 'rgba(255,255,255,0.1)';
+      pen.fillRect(i, i, 64 - i * 2, 64 - i * 2);
+    }
+  }, false, false);
+}
+
+/** One puff of steam: many soft blobs on top of each other. */
+export function puffTexture(kit: Kit): THREE.Texture {
+  return draw(kit, 128, 128, (pen) => {
+    const random = seeded(19);
+    for (let i = 0; i < 26; i += 1) {
+      const a = random() * Math.PI * 2;
+      const r = random() * 30;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      const blob = pen.createRadialGradient(x, y, 0, x, y, 14 + random() * 18);
+      blob.addColorStop(0, 'rgba(255,255,255,0.2)');
+      blob.addColorStop(1, 'rgba(255,255,255,0)');
+      pen.fillStyle = blob;
+      pen.fillRect(0, 0, 128, 128);
+    }
   }, true, false);
 }
 

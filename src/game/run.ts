@@ -17,9 +17,12 @@ import { createSound, type SoundName } from './audio';
 import { Balloons, type Balloon } from './balloons';
 import { Batarangs } from './batarangs';
 import { Calliope, type CalliopeEvents } from './calliope';
+import { buildCables } from './cables';
 import { buildCity, DISTRICTS, type City } from './city';
 import { Goons, type Goon, type GoonEvents, type GoonKind, type Prey } from './goons';
+import { buildGrade } from './grade';
 import { buildHero, type HeroMode } from './hero';
+import { buildLife } from './life';
 import { buildMachines, type Breaker, type Machines } from './machines';
 import { Nerve, PULSE_COST } from './nerve';
 import { clearOverlay, drawOverlay, type Marker, type OverlayState } from './overlay';
@@ -53,7 +56,7 @@ const HOLD_SHARE = 1;
 const BOILER_SHARE = 1;
 const SIGNAL_SHARE = 1;
 /** Seconds each district's generator has to be held while it warms up, and who comes to stop it. */
-const WARM_SECONDS = [17, 23, 28];
+const WARM_SECONDS = [17, 21, 24];
 const LATE: GoonKind[][] = [['bruiser', 'bruiser'], ['bruiser', 'doorman', 'gunman'], ['bruiser', 'doorman', 'gunman', 'bruiser']];
 /** Who follows them once it is half warm. */
 const SECOND: GoonKind[][] = [[], ['bruiser', 'bruiser'], ['doorman', 'gunman', 'bruiser']];
@@ -86,14 +89,18 @@ const clockText = (seconds: number): string => `${Math.floor(seconds / 60)}:${St
 export function createRun(kit: Kit): Session {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 900);
-  kit.renderer.toneMappingExposure = 1.25;
-  scene.environment = nightReflections(kit);
-  scene.environmentIntensity = 0.32;
+  kit.renderer.toneMappingExposure = 1.42;
+  // Two skies to reflect, one before any window is lit and one after: wet roofs and glass brighten with
+  // the city. The second is made when the first district lights, so the title does not wait for it.
+  const darkSky = nightReflections(kit, 0);
+  let litSky: THREE.Texture | null = null;
+  scene.environment = darkSky;
+  scene.environmentIntensity = 0.5;
 
   const city = buildCity(kit, scene);
   const machines = buildMachines(kit, scene, city);
   const sky = buildSky(kit, scene, city.uniforms, machines.lamp);
-  const particles = new Particles(kit.quality === 'low' ? 700 : 1800);
+  const particles = new Particles(kit.quality === 'low' ? 800 : 2400);
   scene.add(particles.points);
   const goons = new Goons(kit, scene, city, particles);
   const balloons = new Balloons(kit, scene, city, particles);
@@ -105,6 +112,8 @@ export function createRun(kit: Kit): Session {
   const hero = buildHero(kit, scene);
   const sound = createSound(kit);
   const player = new Player(city);
+  const cables = buildCables(kit, scene, city);
+  const life = buildLife(kit, scene, city, particles, (at) => sound.play('flutter', nearness(at), sideOf(at)));
   const start = city.start;
 
   // ---- the state of a run --------------------------------------------------
@@ -166,6 +175,8 @@ export function createRun(kit: Kit): Session {
   let markLive: THREE.Vector3 | null = null;
   const markAt = new THREE.Vector3();
   let device: InputState['device'] = 'keyboard';
+  let rocketIn = 0;
+  let hung = '';
 
   const jolt = (amount: number) => { if (!kit.reducedMotion) shake = Math.max(shake, amount); };
   const nearness = (at: THREE.Vector3): number => clamp(1.15 - at.distanceTo(player.body.position) / 55, 0, 1);
@@ -339,7 +350,7 @@ export function createRun(kit: Kit): Session {
   };
 
   const playerEvents: PlayerEvents = {
-    jumped() { sound.play('jump'); },
+    jumped() { sound.play('jump'); const p = player.body.position; particles.burst(p.x, p.y + 0.1, p.z, 8, 2.4, 0.35, 0.3, 0.12, 0.15, 0.2); },
     landed(speed) {
       const p = player.body.position;
       sound.play('land', clamp(speed / 20, 0.25, 1));
@@ -350,14 +361,21 @@ export function createRun(kit: Kit): Session {
         if (under) { goons.hit(under, 2, p.x, p.z, goonEvents); jolt(0.25); tell('Drop'); nerve.trickle(0.1); }
       }
     },
-    opened() { sound.play('cape'); },
+    opened() {
+      sound.play('cape');
+      const p = player.body.position;
+      const v = player.body.velocity;
+      for (let i = 0; i < 14; i += 1) particles.emit({ x: p.x + (Math.random() - 0.5) * 3.4, y: p.y + 1.2, z: p.z + (Math.random() - 0.5) * 3.4, vx: -v.x * 0.2, vy: 3 + Math.random() * 3, vz: -v.z * 0.2, life: 0.3, size: 0.07, r: 0.2, g: 0.26, b: 0.38 });
+    },
     fired() { sound.play('grapple'); },
     caught(vaulted) {
       sound.play('catch');
+      const at = player.body.position;
+      particles.burst(at.x, at.y + 0.4, at.z, 12, 5, 0.35, 0.12, 2.2, 1.7, 0.9, -9);
       if (vaulted) { sound.play('vault'); const p = player.body.position; particles.burst(p.x, p.y, p.z, 18, 5, 0.45, 0.3, 0.25, 0.32, 0.45); }
     },
     missed() { sound.play('empty'); },
-    rolled() { sound.play('gust'); },
+    rolled() { sound.play('gust'); const p = player.body.position; if (player.body.grounded) particles.burst(p.x, p.y + 0.15, p.z, 14, 4, 0.45, 0.4, 0.13, 0.16, 0.21); },
   };
 
   /** What a batarang thrown now would go for. */
@@ -472,7 +490,9 @@ export function createRun(kit: Kit): Session {
     const g = machines.generators[index];
     holding = -1;
     goons.scatter();
-    pulse.flash(chest.set(g.roof.x, g.roof.y + 5, g.roof.z), 0xffd08a, 420);
+    chest.set(g.roof.x, g.roof.y + 5, g.roof.z);
+    pulse.fire(chest, 0xffa850, 90);
+    pulse.flash(chest, 0xffd08a, 420);
     g.running = true;
     g.charge = 1;
     lit += 1;
@@ -576,8 +596,33 @@ export function createRun(kit: Kit): Session {
       particles.emit({ x: p.x + Math.cos(a) * r, y: city.uniforms.gas.value + 0.5, z: p.z + Math.sin(a) * r, vx: 0.4, vy: 1.1, vz: 0.2, life: 3.4, size: 1.6, r: 0.05, g: 0.13, b: 0.03 });
     }
     city.update(dt, clock);
-    balloons.update(clock);
+    balloons.update(clock, camera.position);
     machines.update(dt, clock, sky.signal, p);
+    const powered = machines.generators.map((g) => g.running);
+    cables.update(dt, clock, machines.breakers, powered);
+    life.update(dt, clock, {
+      at: p, speed: v.length(), powered: [...powered, lit === 3],
+      feet: goons.list.filter((g) => g.figure.group.visible).map((g) => ({ at: g.body.position, floor: g.roof.y })),
+    });
+    // What the wet roofs and the glass reflect changes with every district.
+    const stage = `${lit}`;
+    if (stage !== hung) { hung = stage; if (lit > 0 && !litSky) litSky = nightReflections(kit, 0.7); scene.environment = lit > 0 && litSky ? litSky : darkSky; scene.environmentIntensity = 0.5 + lit * 0.05; }
+    if (sky.party > 0) {
+      sky.party -= dt;
+      rocketIn -= dt;
+      if (rocketIn <= 0) {
+        rocketIn = 0.24 + Math.random() * 0.3;
+        const a = yaw + (Math.random() - 0.5) * 1.5;
+        const far = 42 + Math.random() * 34;
+        const x = camera.position.x - Math.sin(a) * far;
+        const z = camera.position.z - Math.cos(a) * far;
+        const y = camera.position.y + far * (0.12 + Math.random() * 0.3);
+        const [r, g, b] = [[2.6, 1.5, 0.5], [0.6, 1.5, 2.8], [2.6, 0.6, 0.7], [2.2, 2, 1.6]][Math.floor(Math.random() * 4)];
+        particles.burst(x, y, z, 80, 24, 2, 1.5, r * 0.6, g * 0.6, b * 0.6, -6);
+        particles.burst(x, y, z, 6, 2, 0.35, 3, r, g, b);
+        sound.play('rocket', 0.5 + Math.random() * 0.3, Math.random() * 1.6 - 0.8);
+      }
+    }
     const struck = sky.flash;
     sky.update(dt, clock, camera, p, lit / 3);
     if (sky.flash > struck + 0.5) sound.play('thunder', 0.8);
@@ -595,7 +640,7 @@ export function createRun(kit: Kit): Session {
     let hum = 0;
     for (const g of machines.generators) if (g.running) hum = Math.max(hum, clamp(1 - Math.hypot(g.roof.x - p.x, g.roof.y - p.y, g.roof.z - p.z) / 24, 0, 1));
     const air = player.motion === 'ground' || over ? 0 : clamp(player.body.velocity.length() / 34, 0, 1);
-    sound.update(dt, { air, danger: over ? 0 : danger, power: lit / 3, gas: clamp(1 - (p.y - city.uniforms.gas.value) / 14, 0, 1), hum, organ, push });
+    sound.update(dt, { air, danger: over ? 0 : danger, power: lit / 3, gas: clamp(1 - (p.y - city.uniforms.gas.value) / 14, 0, 1), hum, organ, push, health, woozy: Math.max(inGas, Math.min(1, dizzy)), stage: lit, over, won });
   };
 
   const results = () => [
@@ -661,20 +706,23 @@ export function createRun(kit: Kit): Session {
 
   // ---- drawing, with a glow on everything bright ----------------------------
   let composer: EffectComposer | null = null;
+  const grade = buildGrade();
   const sized = new THREE.Vector2();
   let sizedAs = '';
   const render = (renderer: THREE.WebGLRenderer) => {
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
     if (!composer) {
-      const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 0 });
+      const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
-      composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.55, 0.65, 0.85));
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.5, 0.62, 0.9));
       composer.addPass(new OutputPass());
+      composer.addPass(grade.pass);
     }
     const key = `${sized.x}x${sized.y}`;
     if (key !== sizedAs) { sizedAs = key; composer.setSize(sized.x, sized.y); }
+    grade.set(clock, Math.min(1, Math.max(inGas * 0.8, dizzy * 0.6)), hurt, lit / 3, kit.reducedMotion);
     composer.render();
   };
 
@@ -722,6 +770,8 @@ export function createRun(kit: Kit): Session {
       taught.clear();
       holding = -1; warm = 0; away = false; triumph = 0; freeze = 0; note = null; riding = 0; marked = false;
       sky.signal = 0;
+      sky.party = 0;
+      life.reset();
       city.uniforms.gas.value = GAS_START;
       player.reset(start.x, start.y, start.z + 5);
       yaw = 0;
@@ -747,8 +797,11 @@ export function createRun(kit: Kit): Session {
       const p = player.body.position;
       const v = player.body.velocity;
 
-      yaw -= input.look.x;
-      pitch = clamp(pitch - input.look.y, -0.85, 1.15);
+      // A browser can report one wild jump as it takes hold of the mouse: that is not the player looking.
+      if (time > 0.35) {
+        yaw -= clamp(input.look.x, -0.6, 0.6);
+        pitch = clamp(pitch - clamp(input.look.y, -0.45, 0.45), -0.85, 1.15);
+      }
 
       // ---- the generator within reach
       let near = -1;
@@ -820,7 +873,7 @@ export function createRun(kit: Kit): Session {
       // ---- blows and batarangs
       if (batarangsLeft < MAX_BATARANGS) {
         refill += dt;
-        if (refill >= BATARANG_WAIT) { refill = 0; batarangsLeft += 1; }
+        if (refill >= BATARANG_WAIT) { refill = 0; batarangsLeft += 1; sound.play('refill', 0.8); }
       } else refill = 0;
       findMark();
       if (input.pressed('primary') && !working && triumph <= 0) attack();
@@ -887,6 +940,8 @@ export function createRun(kit: Kit): Session {
         sky.signal = 1;
         score += Math.round((1000 + Math.max(0, 600 - time) * 4 + health * 500) * pace);
         sound.play('win');
+        sky.party = 14;
+        pulse.fire(chest.copy(machines.lamp), 0xffd98a, 110);
         sound.play('ignite', 0.7);
         pulse.flash(chest.copy(machines.lamp).setY(machines.lamp.y + 2), 0xfff0c0, 420);
         particles.burst(machines.lamp.x, machines.lamp.y + 1, machines.lamp.z, 60, 9, 1.2, 0.22, 2.4, 2, 1.1, -4);
@@ -925,7 +980,7 @@ export function createRun(kit: Kit): Session {
             : near === holding ? { at: markers[near].at, charge: warm, words: 'Warming up. Keep them off it' }
             : ready ? { at: markers[near].at, charge: machines.generators[near].charge, words: cranking && nerve.charge >= PULSE_COST ? word('Click or F: jump-start', 'Strike: jump-start', 'Right trigger: jump-start') : word('Hold E to crank', 'Hold Power', 'Hold X to crank') }
               : { at: markers[near].at, charge: 0, words: `Close ${breakersLeft(near)} breaker${breakersLeft(near) > 1 ? 's' : ''} first` },
-        health, hurt, gas: inGas, time: clock, calm: kit.reducedMotion,
+        health, hurt, gas: inGas, time: clock, calm: kit.reducedMotion, graded: kit.quality !== 'low',
       };
       drawOverlay(hud.canvas, hud.layout(), state);
 

@@ -560,6 +560,11 @@ export class Goons {
         pose.drop = 0.2 + down * 0.55; pose.kneeL = 0.9; pose.kneeR = 1; pose.legL = 0.5; pose.legR = 0.4; pose.armL = 1; pose.elbowL = 1.9; pose.armR = 0.9; pose.elbowR = 1.9;
       }
       if (g.mind === 'out') { pose.lean = -1.5; pose.drop = 0.8; pose.spreadL = 1.1; pose.spreadR = 0.8; pose.armR = 0; pose.legL = 0.2; pose.kneeR = 0.6; }
+      // Everybody breathes, and everybody's head follows what they have half seen.
+      if (lit) pose.lean += Math.sin(time * 2.1 + g.corner * 2 + g.roof.x) * 0.018;
+      const glance = lit && g.mind !== 'dazed' && (g.notice > 0.05 || this.hunting(g)) ? clamp(turnTo(g.facing, bearing), -1, 1) : g.mind === 'patrol' && speed < 0.4 ? Math.sin(time * 0.9 + g.roof.z) * 0.6 : 0;
+      g.figure.head.rotation.y += (glance - g.figure.head.rotation.y) * Math.min(1, dt * 7);
+      if (lit && away < 26 && Math.sin(time * 2.1 + g.corner * 2 + g.roof.x) > 0.9 && Math.random() < dt * 14) this.particles.emit({ x: p.x + Math.sin(g.facing) * 0.35, y: p.y + 1.72, z: p.z + Math.cos(g.facing) * 0.35, vx: Math.sin(g.facing) * 0.5, vy: 0.25, vz: Math.cos(g.facing) * 0.5, life: 0.9, size: 0.34, r: 0.1, g: 0.12, b: 0.16 });
       g.figure.take(pose, dt, g.mind === 'windup' || g.mind === 'recover' ? 18 : 10);
       g.figure.group.position.copy(p);
       g.figure.group.rotation.y = g.facing;

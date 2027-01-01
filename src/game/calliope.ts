@@ -154,7 +154,7 @@ export class Calliope {
   begin(hard: boolean): void {
     this.reset();
     this.hard = hard;
-    for (const b of this.boilers) b.health = hard ? 4 : 3;
+    for (const b of this.boilers) b.health = hard ? 3 : 2;
     this.mind = 'arrive';
     this.timer = 0;
     this.angle = Math.PI * 0.5;

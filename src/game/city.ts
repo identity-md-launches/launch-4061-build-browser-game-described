@@ -30,7 +30,20 @@ export interface Roof {
 
 export interface Ledge { x: number; y: number; z: number; nx: number; nz: number }
 
+/** Dark patches, fans, steam and flags: where they go is decided here, and life.ts builds and moves them. */
+export interface Dressing {
+  /** Middle, width and depth of whatever stands there. */
+  stains: Array<{ x: number; y: number; z: number; w: number; d: number }>;
+  /** The spinning heads on the roof plant. */
+  turbines: Array<{ x: number; y: number; z: number; district: number }>;
+  vents: THREE.Vector3[];
+  flags: Array<{ x: number; y: number; z: number; color: number }>;
+  /** Every lamp on a roof's edge, by district. */
+  lamps: THREE.Vector3[][];
+}
+
 export interface City {
+  dressing: Dressing;
   solids: Solids;
   roofs: Roof[];
   ledges: Ledge[];
@@ -71,15 +84,14 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
   const roofMap = roofTexture(kit, false);
   const roofBump = roofTexture(kit, true);
   const metal = grainTexture(kit, 'metal');
-  const felt = gassed(new THREE.MeshStandardMaterial({ map: roofMap, bumpMap: roofBump, bumpScale: 2.2, vertexColors: true, roughness: 0.82, metalness: 0.05 }), uniforms);
+  const felt = gassed(new THREE.MeshStandardMaterial({ map: roofMap, bumpMap: roofBump, bumpScale: 2.2, vertexColors: true, roughness: 0.82, metalness: 0.05 }), uniforms, null, true);
   const plant = gassed(new THREE.MeshStandardMaterial({ map: metal, bumpMap: metal, bumpScale: 1.2, vertexColors: true, roughness: 0.55, metalness: 0.45 }), uniforms);
   const skins = FACADES.map((style) => ({ style, art: facadeTextures(kit, style) }));
-  const roughness: Record<FacadeStyle, number> = { deco: 0.72, brick: 0.9, glass: 0.32, stone: 0.8 };
-  const facades: Array<Array<{ faces: Faces; material: THREE.MeshStandardMaterial }>> = grids.map((grid) => skins.map(({ style, art }) => ({
+    const facades: Array<Array<{ faces: Faces; material: THREE.MeshStandardMaterial }>> = grids.map((grid) => skins.map(({ style, art }) => ({
     faces: new Faces(),
     material: gassed(new THREE.MeshStandardMaterial({
       map: art.map, emissiveMap: art.glow, bumpMap: art.bump, bumpScale: 3, emissive: 0xffffff, emissiveIntensity: 1.25,
-      vertexColors: true, roughness: roughness[style], metalness: style === 'glass' ? 0.35 : 0.05,
+      vertexColors: true, roughness: 1, roughnessMap: art.rough, metalness: style === 'glass' ? 0.35 : 0.08,
     }), uniforms, grid),
   })));
   const tops = grids.map(() => new Faces());
@@ -90,9 +102,11 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
   const tube = new THREE.CylinderGeometry(1, 1, 1, 12);
   const spike = new THREE.ConeGeometry(1, 1, 8);
   const ball = new THREE.SphereGeometry(1, 10, 7);
+  const dressing: Dressing = { stains: [], turbines: [], vents: [], flags: [], lamps: [[], [], [], []] };
+  const stain = (x: number, y: number, z: number, w: number, d: number) => { dressing.stains.push({ x, y, z, w, d }); };
   const block = (d: number, color: number, x: number, y: number, z: number, w: number, h: number, l: number, solid = false) => {
     parts[d].push({ geometry: box, color, at: [x, y + h / 2, z], scale: [w, h, l] });
-    if (solid) solids.add({ x0: x - w / 2, x1: x + w / 2, y0: y, y1: y + h, z0: z - l / 2, z1: z + l / 2 });
+    if (solid) { solids.add({ x0: x - w / 2, x1: x + w / 2, y0: y, y1: y + h, z0: z - l / 2, z1: z + l / 2 }); stain(x, y, z, w, l); }
   };
 
   const tint = (style: FacadeStyle): THREE.Color => {
@@ -163,15 +177,19 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
       if (pick < 0.3) {
         block(d, 0x7d848c, px, y, pz, 2.4, 1.3, 1.8, true);
         parts[d].push({ geometry: tube, color: 0x3a3f46, at: [px, y + 1.36, pz], scale: [0.7, 0.14, 0.7] });
+        dressing.turbines.push({ x: px, y: y + 1.42, z: pz, district: d });
       } else if (pick < 0.48) {
         for (const [lx, lz] of spots) block(d, 0x4c4a47, px + lx, y, pz + lz, 0.16, 2, 0.16);
         parts[d].push({ geometry: tube, color: 0x6b4a33, at: [px, y + 3.5, pz], scale: [1.55, 3, 1.55] }, { geometry: spike, color: 0x3b3634, at: [px, y + 5.6, pz], scale: [1.8, 1.2, 1.8] });
+        stain(px, y, pz, 3.4, 3.4);
         solids.add({ x0: px - 1.45, x1: px + 1.45, y0: y, y1: y + 5, z0: pz - 1.45, z1: pz + 1.45 });
       } else if (pick < 0.62) {
         block(d, 0x565a60, px, y, pz, 2.8, 2.5, 2.4, true);
         block(d, 0x23262b, px, y, pz + 1.22, 1, 2, 0.06);
       } else if (pick < 0.8) {
         for (let i = 0; i < 3; i += 1) parts[d].push({ geometry: tube, color: 0x8b9097, at: [px + i * 0.7 - 0.7, y + 0.5 + i * 0.12, pz], scale: [0.16, 1 + i * 0.24, 0.16] });
+        stain(px, y, pz, 2.4, 0.9);
+        dressing.vents.push(new THREE.Vector3(px, y + 1.6, pz));
       }
     }
   };
@@ -213,12 +231,22 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
       for (const [sx, sz] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
         if (style === 'deco' || style === 'stone') gargoyle(district, x + sx * (w / 2 - 0.5), y + 0.75, z + sz * (d / 2 - 0.5), Math.atan2(sx, sz));
       }
+      dressing.lamps[district].push(new THREE.Vector3(s.x0 + 0.3, y + 1.4, s.z0 + 0.3), new THREE.Vector3(s.x1 - 0.3, y + 1.4, s.z1 - 0.3));
       lamps[district].push(s.x0 + 0.3, y + 1.4, s.z0 + 0.3, s.x1 - 0.3, y + 1.4, s.z1 - 0.3);
+      // A flag on the corners the player steers by, and on a few of the others.
+      if (plan || (row * 3 + col + 9) % 4 === 0) {
+        const fx = s.x1 - 0.35;
+        const fz = s.z0 + 0.35;
+        parts[district].push({ geometry: tube, color: 0x8b9097, at: [fx, y + 3.6, fz], scale: [0.06, 6, 0.06] }, { geometry: ball, color: 0xb48a3c, at: [fx, y + 6.7, fz], scale: [0.16, 0.16, 0.16] });
+        dressing.flags.push({ x: fx, y: y + 5.9, z: fz, color: [0x7a2f2a, 0x2c5a6e, 0x46406e, 0xa07a34][district] });
+      }
       if (plan) continue;
       if (random() < 0.42) {
         roof.busy = true;
         const crown = between(5, 9);
         tier(district, style, x, z, w - 10, d - 10, y, y + crown, true);
+        stain(x, y, z, w - 10, d - 10);
+        dressing.vents.push(new THREE.Vector3(x + (w - 10) / 2 - 1, y + crown + 0.4, z - (d - 10) / 2 + 1));
         if (random() < 0.6) {
           block(district, 0x5c6067, x, y + crown, z, 2.2, 2.2, 2.2, true);
           parts[district].push({ geometry: tube, color: 0x7f858d, at: [x, y + crown + 7, z], scale: [0.12, 10, 0.12] }, { geometry: spike, color: 0x7f858d, at: [x, y + crown + 3.4, z], scale: [0.8, 3, 0.8] });
@@ -318,7 +346,7 @@ export function buildCity(kit: Kit, scene: THREE.Scene): City {
   grids[3].origin.value.set(signal.x, signal.z);
 
   return {
-    solids, roofs, ledges, uniforms, grids, start, generators, signal, breakers,
+    dressing, solids, roofs, ledges, uniforms, grids, start, generators, signal, breakers,
     update(dt, time) {
       uniforms.time.value = time;
       grids.forEach((grid, i) => {

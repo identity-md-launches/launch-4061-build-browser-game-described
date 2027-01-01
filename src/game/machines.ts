@@ -128,7 +128,7 @@ export function buildMachines(kit: Kit, scene: THREE.Scene, city: City): Machine
   drum.position.set(x, y + 2.3, z);
   const lamp = new THREE.Vector3(x, y + 2.6, z);
   drum.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(34, 95, -150).normalize());
-  const faceSkin = new THREE.MeshStandardMaterial({ color: 0x20242b, emissive: 0xfff0c0, emissiveIntensity: 0, roughness: 0.15, metalness: 0.2 });
+  const faceSkin = new THREE.MeshStandardMaterial({ color: 0x59616c, map: metal, bumpMap: metal, bumpScale: 0.5, emissive: 0xfff0c0, emissiveIntensity: 0, roughness: 0.15, metalness: 0.2 });
   const face = new THREE.Mesh(new THREE.CircleGeometry(1.15, 28).rotateX(-Math.PI / 2), faceSkin);
   face.position.y = 0.78;
   drum.add(face);

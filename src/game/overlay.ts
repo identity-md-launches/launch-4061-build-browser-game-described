@@ -36,6 +36,8 @@ export interface OverlayState {
   gas: number;
   time: number;
   calm: boolean;
+  /** The picture already has its dark corners from grade.ts. */
+  graded: boolean;
 }
 
 const FONT = '600 13px system-ui, -apple-system, Segoe UI, sans-serif';
@@ -90,7 +92,7 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
     pen.fillStyle = edge;
     pen.fillRect(0, 0, w, h);
   };
-  rim(0.4, '0, 0, 0', 0.42);
+  if (!s.graded) rim(0.4, '0, 0, 0', 0.42);
   rim(0.22, '70, 190, 50', s.gas * 0.7);
   const throb = s.calm ? 0.8 : 0.7 + 0.3 * Math.sin(s.time * 5);
   rim(0.3, '200, 24, 24', (Math.max(0, 0.4 - s.health) / 0.4) * 0.45 * throb + (s.calm ? s.hurt * 0.2 : s.hurt * 0.5));
@@ -145,6 +147,10 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
   if (field.r - field.l < 40 || field.b - field.t < 30) { pen.restore(); return; }
 
   let crowded = false;
+  const taken: Array<{ x: number; y: number }> = [];
+  // Where the aiming marks are about to be drawn, so that no distance is written under one.
+  const aims: Spot[] = [];
+  for (const at of [s.ledge, s.mark]) if (at) { const spot = project(at, s.camera, w, h); if (spot.ahead) aims.push(spot); }
   const noteX = (box.l + box.r) / 2;
   const noteY = field.t + 12;
   // ---- places to reach -----------------------------------------------------
@@ -163,6 +169,13 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       x = cx + Math.cos(angle) * scale;
       y = cy + Math.sin(angle) * scale;
     }
+    // Two in nearly the same direction stand one above the other, never on top of each other.
+    for (let turn = 0; turn < taken.length; turn += 1) {
+      const other = taken.find((o) => Math.abs(o.x - x) < 52 && Math.abs(o.y - y) < 54);
+      if (!other) break;
+      y = other.y + 54 < field.b ? other.y + 54 : other.y - 54;
+    }
+    taken.push({ x, y });
     if (Math.abs(x - noteX) < 130 && Math.abs(y - noteY) < 58) crowded = true;
     pen.save();
     pen.translate(x, y);
@@ -195,7 +208,8 @@ export function drawOverlay(canvas: HTMLCanvasElement, layout: HudLayout, s: Ove
       pen.fill();
     }
     pen.restore();
-    label(pen, `${Math.round(away)} m`, x, y + (y > field.b - 30 ? -28 : 28), box);
+    const covered = aims.some((a) => Math.abs(a.x - x) < 44 && Math.abs(a.y - y - 28) < 26) && y - 40 > field.t;
+    label(pen, `${Math.round(away)} m`, x, y + (covered || y > field.b - 30 ? -28 : 28), box);
   }
 
   // ---- what was just done, and the chain it added to --------------------------

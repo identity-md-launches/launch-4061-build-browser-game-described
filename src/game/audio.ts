@@ -1,13 +1,14 @@
-// All the sound, made from oscillators and noise: wind and rain, a dark pad
-// that grows brighter as the city gets its light back, low strings and drums
-// when somebody is after you, and every effect. It all goes to the kit's
-// output, so volume, mute and pause just work.
+// All the sound of play, made from oscillators and noise: every effect, and the
+// weather. The music under it is in score.ts. It all goes to the kit's output,
+// so volume, mute and pause just work.
 import type { Kit } from '../platform/kit/types';
+import { createScore, note } from './score';
 
 export type SoundName =
   | 'jump' | 'land' | 'cape' | 'grapple' | 'catch' | 'vault' | 'throw' | 'empty' | 'swing' | 'thud' | 'ko' | 'pop' | 'laugh' | 'hurt'
   | 'switch' | 'spotted' | 'shot' | 'ignite' | 'signal' | 'win' | 'lose' | 'fall' | 'step' | 'thunder' | 'gust' | 'warn'
-  | 'pulse' | 'zap' | 'skim' | 'clang' | 'chute' | 'whirr' | 'swoop' | 'crash' | 'steam' | 'boiler' | 'topple' | 'surge' | 'break';
+  | 'pulse' | 'zap' | 'skim' | 'clang' | 'chute' | 'whirr' | 'swoop' | 'crash' | 'steam' | 'boiler' | 'topple' | 'surge' | 'break'
+  | 'flutter' | 'refill' | 'rocket';
 
 export interface SoundState {
   /** Speed through the air, 0 to 1. */
@@ -24,6 +25,13 @@ export interface SoundState {
   organ: number;
   /** A roof is being held or the last fight is on, 0 to 1: the drums push. */
   push: number;
+  health: number;
+  /** How much of the laughing gas is in him, 0 to 1: everything sounds as if from under water. */
+  woozy: number;
+  /** Districts lit, 0 to 3. */
+  stage: number;
+  over: boolean;
+  won: boolean;
 }
 
 export interface Sound {
@@ -34,22 +42,29 @@ export interface Sound {
   crank(progress: number): void;
 }
 
-const ROOT = 73.42;
-const note = (semitones: number): number => ROOT * Math.pow(2, semitones / 12);
-const CHORDS: number[][] = [[0, 7, 12, 15], [-4, 8, 12, 15], [-7, 5, 8, 12], [-5, 7, 11, 14]];
-const BELLS: number[][] = [[24, 27, 31, 36], [24, 27, 32, 36], [24, 29, 32, 36], [23, 26, 31, 35]];
-
-/** The Calliope's own tune: a lopsided waltz, in steps above the chord's root. -1 is a rest. */
-const TUNE = [24, -1, 27, 31, -1, 30, 27, -1, 24, 23, -1, 26, 29, -1, 32, 31, 30, -1, 27, -1, 26, 24, -1, -1];
-
 export function createSound(kit: Kit): Sound {
   const { ctx, out } = kit.audio;
   const press = ctx.createDynamicsCompressor();
   press.threshold.value = -16;
   press.ratio.value = 4;
-  press.connect(out);
+  // Nothing gets past the last one: a boiler, a rocket and a drum on the same beat stay inside the scale.
+  const limit = ctx.createDynamicsCompressor();
+  limit.threshold.value = -4;
+  limit.knee.value = 0;
+  limit.ratio.value = 20;
+  limit.attack.value = 0.001;
+  limit.release.value = 0.12;
+  press.connect(limit).connect(out);
+  const muffle = ctx.createBiquadFilter();
+  muffle.type = 'lowpass';
+  muffle.frequency.value = 18000;
+  muffle.connect(press);
   const dry = ctx.createGain();
-  dry.connect(press);
+  dry.connect(muffle);
+  // Effects stand well in front of the weather and the music.
+  const front = ctx.createGain();
+  front.gain.value = 1.9;
+  front.connect(muffle);
 
   const seconds = 3;
   const impulse = ctx.createBuffer(2, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
@@ -61,7 +76,7 @@ export function createSound(kit: Kit): Sound {
   reverb.buffer = impulse;
   const wet = ctx.createGain();
   wet.gain.value = 0.34;
-  reverb.connect(wet).connect(press);
+  reverb.connect(wet).connect(muffle);
   const send = ctx.createGain();
   send.connect(reverb);
 
@@ -88,22 +103,26 @@ export function createSound(kit: Kit): Sound {
   const rush = bed('bandpass', 900, 0.6);
   const hiss = bed('bandpass', 2600, 1.1);
 
-  const padFilter = ctx.createBiquadFilter();
-  padFilter.type = 'lowpass';
-  padFilter.frequency.value = 260;
-  const padGain = ctx.createGain();
-  padGain.gain.value = 0;
-  padFilter.connect(padGain).connect(dry);
-  padGain.connect(send);
-  const voices = CHORDS[0].map((n) => [-6, 5].map((cents) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.value = note(n);
-    osc.detune.value = cents;
-    osc.connect(padFilter);
-    osc.start();
-    return osc;
-  }));
+  // Rain on tin and tar: a loop of single drops, each its own size and pitch.
+  const patter = ctx.createBuffer(2, ctx.sampleRate * 4, ctx.sampleRate);
+  for (let channel = 0; channel < 2; channel += 1) {
+    const data = patter.getChannelData(channel);
+    for (let drop = 0; drop < 170; drop += 1) {
+      const at = Math.floor(Math.random() * (data.length - 1500));
+      const pitch = 900 + Math.random() * 3200;
+      const loud = Math.pow(Math.random(), 3) * 0.7 + 0.05;
+      const length = 260 + Math.floor(Math.random() * 900);
+      for (let i = 0; i < length; i += 1) data[at + i] += Math.sin((i / ctx.sampleRate) * pitch * Math.PI * 2) * loud * Math.pow(1 - i / length, 5);
+    }
+  }
+  const drops = ctx.createBufferSource();
+  drops.buffer = patter;
+  drops.loop = true;
+  const dropGain = ctx.createGain();
+  dropGain.gain.value = 0;
+  drops.connect(dropGain).connect(dry);
+  drops.start();
+  const score = createScore(ctx, dry, send);
 
   const motor = (type: OscillatorType, frequency: number, cutoff: number): { osc: OscillatorNode; gain: GainNode } => {
     const osc = ctx.createOscillator();
@@ -121,7 +140,7 @@ export function createSound(kit: Kit): Sound {
   const hum = motor('sawtooth', 60, 420);
   const starter = motor('square', 40, 900);
 
-  let place: AudioNode = dry;
+  let place: AudioNode = front;
   let level = 1;
   const tone = (type: OscillatorType, from: number, to: number, start: number, length: number, peak: number, echo = 0.3, attack = 0.008) => {
     const osc = ctx.createOscillator();
@@ -182,10 +201,8 @@ export function createSound(kit: Kit): Sound {
   };
 
   let clock = 0;
-  let chord = 0;
-  let chordAt = 0;
-  let beatAt = 0;
-  let beat = 0;
+  let beatIn = 0;
+  let farIn = 9;
 
   return {
     update(dt, state) {
@@ -197,46 +214,36 @@ export function createSound(kit: Kit): Sound {
       rush.gain.gain.setTargetAtTime(state.air * state.air * 0.42, now, 0.12);
       rush.filter.frequency.setTargetAtTime(500 + state.air * 1300, now, 0.12);
       hiss.gain.gain.setTargetAtTime(state.gas * 0.06 * (0.7 + 0.3 * Math.sin(clock * 5)), now, 0.2);
-      padFilter.frequency.setTargetAtTime(240 + state.power * 1100 + state.danger * 260, now, 0.9);
-      padGain.gain.setTargetAtTime(0.06 + state.power * 0.025, now, 1);
       hum.gain.gain.setTargetAtTime(state.hum * 0.09, now, 0.3);
+      dropGain.gain.setTargetAtTime(0.13 * (1 - state.air * 0.6), now, 0.5);
+      muffle.frequency.setTargetAtTime(18000 * Math.pow(0.045, state.woozy), now, 0.18);
+      score.update(state);
 
-      if (now >= chordAt) {
-        chordAt = now + 7.2;
-        chord = (chord + 1) % CHORDS.length;
-        voices.forEach((pair, v) => pair.forEach((osc) => osc.frequency.setTargetAtTime(note(CHORDS[chord][v]), now, 0.5)));
-      }
-      if (beatAt < now - 1) beatAt = now;
-      while (beatAt < now + 0.15) {
-        place = dry;
+      // His own heart, when there is not much left of him.
+      beatIn -= dt;
+      if (state.health < 0.36 && !state.over && beatIn <= 0) {
+        beatIn = 0.62 + state.health * 1.1;
+        place = front;
         level = 1;
-        const strong = beat % 4 === 0;
-        // Low strings keep walking; drums join them when the goons do.
-        const pulse = 0.05 + state.danger * 0.12;
-        tone('sawtooth', note(CHORDS[chord][0] + (beat % 8 === 6 ? 3 : 0)), note(CHORDS[chord][0]), beatAt, 0.2, pulse * (strong ? 1.2 : 0.7), 0.25, 0.012);
-        if (state.danger > 0.25) {
-          if (strong) tone('sine', 118, 44, beatAt, 0.32, 0.42 * state.danger, 0.2);
-          if (beat % 8 === 4 || beat % 8 === 7) hush('bandpass', 1700, 700, beatAt, 0.12, 0.16 * state.danger, 0.4);
-        }
-        if (Math.random() < 0.05 + state.power * 0.28) {
-          const list = BELLS[chord];
-          const n = note(list[Math.floor(Math.random() * list.length)]);
-          tone('triangle', n, n, beatAt, 1.6, 0.03 + state.power * 0.02, 0.9);
-        }
-        if (state.push > 0.05) {
-          tone('sine', strong ? 96 : 150, strong ? 40 : 70, beatAt, strong ? 0.26 : 0.12, (strong ? 0.4 : 0.16) * state.push, 0.15);
-          if (beat % 2 === 1) hush('highpass', 5200, 7000, beatAt, 0.05, 0.09 * state.push, 0.1, 0.003);
-          if (beat % 8 === 0) tone('sawtooth', note(CHORDS[chord][2]), note(CHORDS[chord][2]), beatAt, 0.7, 0.05 * state.push, 0.5, 0.03);
-        }
-        if (state.organ > 0.02) {
-          const step = TUNE[beat % TUNE.length];
-          if (step >= 0) for (const [up, share] of [[0, 1], [12, 0.4], [19, 0.16]]) tone('sine', note(step + up) * 1.004, note(step + up), beatAt, 0.21, 0.085 * share * state.organ, 0.5, 0.018);
-          if (beat % 6 === 0) tone('triangle', note(CHORDS[chord][0] + 12), note(CHORDS[chord][0] + 12), beatAt, 0.22, 0.12 * state.organ, 0.3, 0.01);
-          else if (beat % 2 === 0) for (const n of [CHORDS[chord][1], CHORDS[chord][3]]) tone('square', note(n + 12), note(n + 12), beatAt, 0.1, 0.02 * state.organ, 0.3, 0.01);
-        }
-        beat += 1;
-        beatAt += 0.225;
+        tone('sine', 74, 40, now, 0.16, 0.5, 0);
+        tone('sine', 64, 36, now + 0.19, 0.16, 0.36, 0);
       }
+      // The city, a long way down: a siren, a ship on the river, iron settling, and trains once there is power.
+      farIn -= dt;
+      if (farIn <= 0) {
+        farIn = 9 + Math.random() * 13;
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = Math.random() * 1.6 - 0.8;
+        pan.connect(dry);
+        place = pan;
+        level = 1;
+        const pick = Math.random();
+        if (pick < 0.32) for (let i = 0; i < 5; i += 1) { tone('triangle', 520, 700, now + i * 0.9, 0.5, 0.013, 1, 0.12); tone('triangle', 700, 520, now + i * 0.9 + 0.45, 0.5, 0.013, 1, 0.12); }
+        else if (pick < 0.56) { tone('sawtooth', 58, 56, now, 2.6, 0.026, 1, 0.5); tone('sine', 87, 85, now, 2.6, 0.05, 1, 0.5); }
+        else if (pick < 0.78 || state.stage === 0) { tone('sawtooth', 170, 118, now, 0.9, 0.012, 1, 0.3); tone('triangle', 940, 700, now + 0.3, 0.7, 0.012, 1, 0.2); }
+        else for (let i = 0; i < 12; i += 1) hush('bandpass', 420, 300, now + i * 0.17 + (i % 2) * 0.05, 0.1, 0.05, 0.8, 0.02, 2);
+      }
+      place = front;
     },
     crank(progress) {
       const now = ctx.currentTime;
@@ -249,7 +256,7 @@ export function createSound(kit: Kit): Sound {
       level = near;
       const pan = ctx.createStereoPanner();
       pan.pan.value = Math.max(-0.85, Math.min(0.85, side));
-      pan.connect(dry);
+      pan.connect(front);
       place = pan;
       if (name === 'jump') {
         hush('bandpass', 500, 1500, now, 0.16, 0.16, 0.1);
@@ -377,11 +384,22 @@ export function createSound(kit: Kit): Sound {
       } else if (name === 'fall') {
         hush('bandpass', 1600, 260, now, 0.9, 0.5, 0.4, 0.05);
         tone('sine', 70, 26, now + 0.75, 0.6, 0.8, 0.4);
+      } else if (name === 'flutter') {
+        for (let i = 0; i < 16; i += 1) hush('bandpass', 900 + Math.random() * 900, 500, now + i * 0.05 + Math.random() * 0.02, 0.05, 0.24 * (1 - i / 20), 0.2, 0.006, 1.4);
+        for (let i = 0; i < 3; i += 1) tone('sine', 420 + Math.random() * 60, 350, now + 0.1 + i * 0.16, 0.12, 0.05, 0.5, 0.03);
+      } else if (name === 'refill') {
+        tone('triangle', 2100, 2350, now, 0.07, 0.05, 0.3, 0.002);
+        tone('triangle', 3150, 3150, now + 0.06, 0.1, 0.04, 0.4, 0.002);
+      } else if (name === 'rocket') {
+        tone('sine', 130, 40, now, 0.4, 0.3, 0.7, 0.003);
+        hush('lowpass', 1900, 200, now, 0.7, 0.34, 0.8, 0.003);
+        for (let i = 0; i < 7; i += 1) hush('highpass', 4200, 6000, now + 0.25 + Math.random() * 0.8, 0.03, 0.08, 0.5, 0.002);
       } else if (name === 'thunder') {
+        hush('highpass', 1400, 500, now, 0.22, 0.16, 0.8, 0.004);
         hush('lowpass', 260, 60, now, 3.4, 0.6, 0.7, 0.12);
         tone('sine', 48, 28, now, 2.4, 0.3, 0.4, 0.2);
       }
-      place = dry;
+      place = front;
       level = 1;
     },
   };

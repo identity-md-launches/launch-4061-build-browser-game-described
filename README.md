@@ -44,6 +44,11 @@ icon and `og:` tags, so put that `<head>` back after a rebuild and keep the new 
 The game in `src/game` is Gotham Blackout. [DESIGN.md](DESIGN.md) says how it plays, how it looks
 and what was checked.
 
+Results for the delivered build: the source check and `npx tsc --noEmit` pass, a scripted player won
+7 of 12 full runs on Vigilante, with wins on keyboard, touch and controller, and none of 3 on Dark Knight.
+The design probe passes 15 of 16 checks. Frame rate on a real
+graphics card was not measured. The full record, with its limits, is at the end of DESIGN.md.
+
 ## How it is split
 
 - `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all

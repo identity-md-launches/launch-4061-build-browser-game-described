@@ -20,8 +20,8 @@ pale blue, is the player's own power: the pulse, the chain and what a batarang w
 | Part | What it asks | What is new |
 | --- | --- | --- |
 | The Narrows | 2 breakers, crank, hold the roof 17 s | Lines, gliding, blows from the dark, charge |
-| Old Gotham | 3 breakers, crank, hold 23 s with a second wave | Doormen and whirligigs |
-| Diamond District | 3 breakers, crank, hold 28 s with a bigger second wave | All of them, 12% quicker |
+| Old Gotham | 3 breakers, crank, hold 21 s with a second wave | Doormen and whirligigs |
+| Diamond District | 3 breakers, crank, hold 24 s with a bigger second wave | All of them, 12% quicker |
 | The GCPD tower | Break the Calliope's 3 boilers, then reach the lamp | The airship, humbugs, the fastest gas |
 
 Mechanics, and how each leans on the others:
@@ -47,7 +47,8 @@ Mechanics, and how each leans on the others:
 | Calliope | Shuttered while it plays and drops homing humbugs; opens for 5.4 s | Strike, kick or pulse the open boilers |
 
 Dark Knight changes: hits hurt 35% more, gas climbs 20% faster, crews are 25% quicker, three more
-whirligigs (one in the first district), one more doorman at each generator, tougher boilers,
+whirligigs (one in the first district), one more doorman at each generator, boilers that take three
+hits instead of two,
 quicker humbugs and half the starting charge. Points are worth 25% more.
 
 The doorman, whirligig, humbugs and Calliope are designs made for this game.
@@ -102,9 +103,46 @@ area is under 60 by 40, only the screen edges are drawn. An upright phone gets a
 
 ## Elevation and depth
 
-Overlay elements are flat: a dark plate, no shadow. Depth comes from the world: fog, the gas
-drowning the lower floors, one shadow-casting moon, a dark patch under the hero and a bloom pass
-(skipped at low quality).
+Overlay elements are flat: a dark plate, no shadow. Depth comes from the world, in this order:
+
+- **Fog and gas** swallow the lower floors (`sky.ts`, `surfaces.ts`).
+- **One shadow-casting moon** follows the player. Anything standing on a roof also has a dark patch
+  under it (`stain` in `city.ts`, `life.ts`), which is all that is left at low quality.
+- **Rain on every roof** (`gassed(..., wet)`, `surfaces.ts`): a dark film, pools that mirror lamps, and
+  rings where drops land. Brightness on a surface is capped so a mirrored lamp never floods the bloom.
+- **Reflections**: a small night made in code is `scene.environment`. A second one, with lit windows
+  round the horizon, takes over when the first district gets its power.
+- **Bloom, then grade** (`render` in `run.ts`, `grade.ts`): cold shadows, warm lights, darker corners,
+  grain, and a sway in the picture while the gas is in him. Skipped at low quality.
+
+## Life on the roofs
+
+All in `life.ts` unless named. None of it has to be avoided.
+
+| Thing | What it does |
+| --- | --- |
+| Wall fans | Still in the blackout. They spin up when their generator runs, and blow the gas down |
+| Roof vents | Turn slowly in the wind, fast once there is power |
+| Cables (`cables.ts`) | Run from each breaker to its generator. Light runs along them, blue once the breaker is closed and gold once the district is lit |
+| Pigeons | Sit on the parapets and go up when somebody runs at them |
+| Flags, steam | Move with the wind |
+| Roof lamp | One warm light, at the nearest lamp of a lit district |
+| Lightning, searchlights, rockets (`sky.ts`, `run.ts`) | A fork over the skyline; beams over lit districts; fireworks for a win |
+
+Rain splashes, breath, sparks and dust all share the one particle pool (`particles.ts`).
+
+## Sound
+
+Everything is made with Web Audio from `kit.audio.ctx` into `kit.audio.out`.
+
+- **Weather** (`audio.ts`): wind, rain, single drops on tin, and now and then something far off in the
+  city. Air rushes with speed.
+- **Music** (`score.ts`): written for this game. Five short movements of four chords: the dark, one
+  district, two, the last climb, and the win in the major. A horn carries the tune, low strings run and
+  drums come in when he is hunted or a roof is held, and the Calliope has its own waltz.
+- **Effects** sit on their own bus in front of the music, placed left or right and by distance. A
+  limiter keeps the sum inside the scale.
+- **Gas** closes a filter over everything, and a heartbeat comes in under 36% health.
 
 ## Shapes
 
@@ -118,7 +156,9 @@ and deco towers.
   organ pipes (the Calliope) or a bat (signal), and a distance. Hidden within 7 m.
 - **Dial** (`OverlayState.dial`): a 48 px ring that fills while a machine is worked, with the
   prompt under it. The words follow the device: "Hold E", "Hold Power" or "Hold X".
-- **Ledge ring and target brackets**: what Grapple and Strike will do if pressed now.
+- **Ledge ring and target brackets**: what Grapple and Strike will do if pressed now. A distance that
+  would fall under one is written above its marker instead.
+- **Stacked markers**: two places in nearly the same direction stand one above the other.
 - **Note and chain** (`OverlayState.note`, `chain`, `fuse`): one line under the compass, with a bar
   for the chain's time. It gives way when a marker is there.
 - **Hit arc** (`OverlayState.blow`): a red arc round the middle of the view.
@@ -126,7 +166,7 @@ and deco towers.
   pulse can be paid for); Batarangs, Districts lit and Score.
 - **Lessons** (`teachOnce`, `run.ts`): each shows once a run, when the thing it is about happens.
 - **Suspicion bar** (`OverlayState.eyes`): an exclamation mark over a goon or whirligig that fills up.
-- **Powered surface** (`gassed(material, uniforms, grid)`, `surfaces.ts`): wrap any lit material
+- **Powered surface** (`gassed(material, uniforms, grid, wet)`, `surfaces.ts`): wrap any lit material
   in this to give it the gas, and pass a district's `grid` to make its glow wait for power.
 - **Light shaft** (`beam`, `surfaces.ts`): torches and the Bat-Signal.
 - **Figure** (`Figure`, `figure.ts`): the jointed body shared by the hero and the goons.
@@ -136,10 +176,10 @@ and deco towers.
 - Do place overlay drawing from `hudRoom(layout)`, inside `keepClear`.
 - Do put a plate behind any new words.
 - Do honour `kit.reducedMotion`: it stops camera shake and sway, lightning, the wider lens at
-  speed, and pulsing on the overlay.
+  speed, grain and the sway of the picture in gas, and pulsing on the overlay.
 - Don't use gold for decoration. The player reads it as "go here".
 - Don't add a permanent light for each object. One roving lamp (`machines.ts`), one roving
-  torch (`goons.ts`) and one flash (`pulse.ts`) light whatever matters now.
+  torch (`goons.ts`), one roof lamp (`life.ts`) and one flash (`pulse.ts`) light whatever matters now.
 - To add a rooftop job: add a roof to `BREAKERS` in `city.ts`. The model, marker, goal count and
   progress follow from it.
 
@@ -147,46 +187,60 @@ and deco towers.
 
 ### What was run
 
-Stage 2, on the final source unless a row says otherwise.
+Stage 3. The machine has no graphics card, so Chromium drew in software. "Scripted player" is a test
+script that plays from the start to the end screen.
 
 | Check | Result |
 | --- | --- |
-| `npm run build` (publisher's source check, then Vite) | Passes, no findings |
-| `npx tsc --noEmit` | No errors in `src` |
+| `npm run build` (publisher's source check, then Vite) | Passes, no findings in 29 files |
+| `npx tsc --noEmit` | No errors |
+| Scripted player through the kit's own `Input` class, sending real key, pointer and controller events, Vigilante, final source | Won 7 of 12: keyboard 3 of 4, touch 2 of 4, controller 2 of 4. Wins took 209 to 287 s |
+| The same on Dark Knight, final source | Lost 3 of 3, one of them at the Calliope |
+| The same on Vigilante before the last two holds were shortened | Won 8 of 19, counting every finished run of that build. Its largest batch won 7 of 12 |
 | Player who does nothing | Loses at 105 s (Vigilante) and 86 s (Dark Knight) |
-| Scripted player using only the kit's inputs, stepping `update` directly | Vigilante won 3 of 3, in 202 to 213 s. Dark Knight won 2 of 3, in 209 and 248 s |
-| The same player on the two builds before it (tuning, then wording and marker changes) | Vigilante won 7 of 7, in 189 to 255 s. Dark Knight won 4 of 7, in 208 to 231 s |
-| 19 checks of single rules: every action, pulse, jump-start, door, late crew, close pass, gas, boilers, difficulty, restart | All pass |
-| Random input, 10 runs on Dark Knight | Every run ended in a loss |
-| Random input, 16 runs on Vigilante, on an earlier build | No invalid number, and progress never fell |
-| Export under a subpath in Chromium: keyboard (Play, pulse key, pause, a fall, end screen, Play again) and touch at 390 by 844 and 844 by 390 (Play, Power) | No console error, no failed request, no sideways scroll |
-| Design probe (`taste.mjs`) at 320, 390 and 1440 | All pass but one, below |
+| Random input, 5 runs | All lost. No invalid number, and progress never fell |
+| Game code per step, no drawing | 0.49 ms on average over 1200 steps |
+| Restarting three times | Same number of textures before and after |
+| What is drawn, medium and high quality | 150 to 330 draw calls and 300,000 to 370,000 triangles, shadow pass included |
+| Sound rendered offline | The bed is never silent: 0.04 RMS or more in every quarter second of nine states. Highest peak 0.98, no clipping, in all 42 effects |
+| Export under a subpath at 1280 by 720, 390 by 844 and 844 by 390: title, Play, a few seconds of play | No console error, no request outside the page, no sideways scroll, and no overlay drawing on the kit's pieces |
+| Design probe (`taste.mjs`) at 320, 390 and 1440 | 15 of 16 pass. The other is below |
 
-The probe and browser runs used a copy of the export with its default quality set to low and its
-pixel budget cut, because this machine has no GPU. The late crew, pulse, doorman, whirligig,
-Calliope and win were looked at in staged 960 by 540 pictures at medium quality, and the late crew,
-pulse and Calliope at 390 by 844 as well.
+The export and probe runs used copies of the export changed for this machine: fewer pixels, and low
+quality. Medium and high quality were only seen in staged pictures. The probe's copy also drew about
+one frame a second, because the probe has a three-minute limit. The start, a wet roof, a torch, a lit
+district, the cables, the airship at 390 by 844 and the end of a won run were looked at in staged
+pictures.
 
 ### Better Interface review
 
 | Domain | Coverage | Findings |
 | --- | --- | --- |
-| Accessibility | Checked in the source and pictures | Danger is told by shape as well as colour. `pulse.ts`: flashes drop to a quarter with reduced motion, and the hit pause and shake stop. Not run: screen reader, native zoom, a real phone |
-| Layout | Checked | Fixed: the Calliope's marker covered the boiler to aim at (`run.ts`, `bossMarker`). Open: a distance label can meet the target brackets when both are on one spot |
-| Writing | Checked | Fixed: the briefing was over the probe's word limit (`index.ts`). Prompts name the key, button or pad in use |
-| Typography | Checked | No new size: notes use the overlay's one style |
-| Colors | Partly checked | Blue is used only for the player's own power. Words over the live view sit on plates and were not measured |
-| UI | Checked | Fixed: a whirligig's light washed the whole view red when it held the player (`whirligigs.ts`) |
+| Accessibility | Checked in the source and pictures | Fixed: new motion (grain, sway, lightning) follows reduced motion (`grade.ts:43`, `sky.ts:229`). Not run: screen reader, native zoom, a real phone |
+| Layout | Checked in pictures | Fixed: markers piled on each other at the screen's edge (`overlay.ts:174`); a label covering its own marker at the bottom, and a distance under the ledge ring (`overlay.ts:211`). Open: the kit's meters touch its Roll button on an upright phone |
+| Writing | Checked | Fixed: the briefing ran to four sentences and is now three (`index.ts:18`) |
+| Typography | Checked | No new size or face |
+| Colors | Partly checked | Gold on a lit cable means power has arrived, which bends the rule that gold is where to go. Contrast of words over the live view was not measured |
+| UI | Checked | Fixed: a balloon at the lens hid the player (`balloons.ts:144`); mirrored moonlight washed out the view (`surfaces.ts:92`) |
+
+Changed after playing: each boiler takes one hit less, because the last fight repeated itself. One wild
+mouse jump as the browser takes hold of the pointer no longer throws the view at the sky. The second
+and third holds are two and four seconds shorter, because most scripted losses came in the third. That
+last change made no measured difference (7 of 12 before and after): the losses come early in the hold,
+when four of the crew land together. If people find that fight too hard, `LATE` in `run.ts` is the
+place to change it.
 
 ### Limits
 
+- **Frame rate was not measured.** It needs a real graphics card. The kit lowers the resolution by
+  itself if the rate stays low.
+- Nobody has listened to the sound. Levels were measured, not taste.
+- No person has played it. The scripted player knows the route, so expect a person to take longer.
+- The full runs were stepped through the game's code, not played live in the exported page.
+- On an upright phone the kit's meters end where its Roll button begins, and touch it by about a pixel.
+  Both are placed by the protected `src/platform/shell.css`.
 - The probe's one failure is the kit's panel, which has a border and a shadow together
   (`src/platform/shell.css`). That file is protected, so it was left.
-- Frame rate on a real graphics card was not measured.
-- Nobody has listened to the sound.
-- No person has played it through. The scripted player knows the route and reacts fast, so expect
-  a person to take longer. A full run was scripted, not played in the browser.
-- A controller was not tried in this stage. The kit's controller code did not change.
 
 ### The delivered `dist`
 

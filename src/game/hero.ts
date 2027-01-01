@@ -134,7 +134,7 @@ export function buildHero(kit: Kit, scene: THREE.Scene): Hero {
   const group = figure.group;
   scene.add(group);
 
-  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, emissive: 0x6f8fc0, emissiveIntensity: 0.7, roughness: 0.4, metalness: 0.7 }));
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, map: cloth, emissive: 0x6f8fc0, emissiveIntensity: 0.7, roughness: 0.4, metalness: 0.7 }));
   rope.visible = false;
   rope.frustumCulled = false;
   scene.add(rope);

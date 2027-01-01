@@ -6,8 +6,8 @@ import type { Kit } from '../platform/kit/types';
 export const PULSE_RANGE = 14;
 
 export interface Pulse {
-  /** Sends a shell out from a place. */
-  fire(at: THREE.Vector3): void;
+  /** Sends a shell out from a place, in a colour, to a distance. */
+  fire(at: THREE.Vector3, color?: number, reach?: number): void;
   /** A short flash of light. */
   flash(at: THREE.Vector3, color: number, strength: number): void;
   update(dt: number): void;
@@ -15,7 +15,8 @@ export interface Pulse {
 }
 
 export function buildPulse(kit: Kit, scene: THREE.Scene): Pulse {
-  const uniforms = { uAge: { value: 1 } };
+  const uniforms = { uAge: { value: 1 }, uColor: { value: new THREE.Color(0.3, 0.72, 1.35) } };
+  let span = PULSE_RANGE;
   const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 22), new THREE.ShaderMaterial({
     uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     vertexShader: `varying vec3 vNormalAt; varying vec3 vEye; varying vec3 vAt;
@@ -24,12 +25,12 @@ export function buildPulse(kit: Kit, scene: THREE.Scene): Pulse {
         vNormalAt = normalMatrix * normal; vEye = -m.xyz; vAt = position;
         gl_Position = projectionMatrix * m;
       }`,
-    fragmentShader: `varying vec3 vNormalAt; varying vec3 vEye; varying vec3 vAt; uniform float uAge;
+    fragmentShader: `varying vec3 vNormalAt; varying vec3 vEye; varying vec3 vAt; uniform float uAge; uniform vec3 uColor;
       void main() {
         float side = 1.0 - abs(dot(normalize(vNormalAt), normalize(vEye)));
         float arcs = 0.55 + 0.45 * sin(atan(vAt.z, vAt.x) * 11.0 + vAt.y * 17.0 + uAge * 24.0);
         float light = pow(side, 2.6) * arcs * (1.0 - uAge) * 1.5;
-        gl_FragColor = vec4(vec3(0.3, 0.72, 1.35) * light, 1.0);
+        gl_FragColor = vec4(uColor * light, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -43,8 +44,10 @@ export function buildPulse(kit: Kit, scene: THREE.Scene): Pulse {
   let age = 1;
 
   return {
-    fire(at) {
+    fire(at, color, reach = PULSE_RANGE) {
       age = 0;
+      span = reach;
+      if (color === undefined) uniforms.uColor.value.setRGB(0.3, 0.72, 1.35); else uniforms.uColor.value.setHex(color).multiplyScalar(kit.reducedMotion ? 0.5 : 1.2);
       shell.position.copy(at);
       shell.visible = true;
     },
@@ -59,9 +62,9 @@ export function buildPulse(kit: Kit, scene: THREE.Scene): Pulse {
     update(dt) {
       lamp.intensity = lamp.intensity < 0.5 ? 0 : lamp.intensity * Math.max(0, 1 - dt * 7);
       if (age >= 1) { shell.visible = false; return; }
-      age = Math.min(1, age + dt * 2.1);
+      age = Math.min(1, age + dt * (span > PULSE_RANGE ? 0.9 : 2.1));
       uniforms.uAge.value = age;
-      shell.scale.setScalar(0.5 + PULSE_RANGE * (1 - (1 - age) * (1 - age)));
+      shell.scale.setScalar(0.5 + span * (1 - (1 - age) * (1 - age)));
     },
     clear() { age = 1; shell.visible = false; lamp.intensity = 0; },
   };

@@ -133,14 +133,16 @@ export class Balloons {
     return null;
   }
 
-  update(time: number): void {
+  /** eye is the camera: a balloon that drifts right up to it draws in, so it never hides the player. */
+  update(time: number, eye: THREE.Vector3): void {
     this.list.forEach((b, i) => {
       if (!b.popped) {
         const t = time * 0.7 + b.phase;
         b.at.set(b.home.x + Math.sin(t * 0.8) * (b.sway + b.drift), b.home.y + Math.sin(t) * (b.sway + b.drift * 0.9), b.home.z + Math.cos(t * 0.6) * (b.sway + b.drift));
       }
       this.turn.setFromEuler(this.euler.set(Math.sin(time + b.phase) * 0.12, b.phase + time * 0.25, Math.cos(time * 0.9 + b.phase) * 0.12));
-      this.scale.setScalar(b.popped ? 0.0001 : b.size);
+      const clear = Math.max(0, Math.min(1, (b.at.distanceTo(eye) - b.size - 1.2) / 1.8));
+      this.scale.setScalar(b.popped ? 0.0001 : Math.max(0.0001, b.size * clear));
       this.mesh.setMatrixAt(i, this.matrix.compose(b.at, this.turn, this.scale));
       if (b.popped) { this.stringAt.setXYZ(i * 2, 0, -5, 0); this.stringAt.setXYZ(i * 2 + 1, 0, -5, 0); } else {
         this.stringAt.setXYZ(i * 2, b.at.x, b.at.y - b.size * 1.28, b.at.z);
